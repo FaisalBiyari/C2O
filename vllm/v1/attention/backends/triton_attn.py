@@ -5,6 +5,8 @@
 from dataclasses import dataclass, replace
 from typing import ClassVar
 
+import os
+
 import torch
 
 import vllm.envs as envs
@@ -56,7 +58,8 @@ logger = init_logger(__name__)
 
 # constants
 MIN_LAUNCH_GRID_SIZE_2D = 128  # Minimum launch grid size of 2D kernel
-NUM_PAR_SOFTMAX_SEGMENTS = 16  # Number of parallel tiled softmax segments
+# C2O v0.0.1a: env-tunable (stock default 16).
+NUM_PAR_SOFTMAX_SEGMENTS = int(os.environ.get("C2O_ATTN_SEGMENTS", 16))
 
 
 @dataclass

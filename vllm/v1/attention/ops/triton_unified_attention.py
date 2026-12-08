@@ -7,6 +7,7 @@
 #  - Chih-Chieh Yang <chih.chieh.yang@ibm.com>
 #  - Thomas Parnell <tpa@zurich.ibm.com>
 
+import os
 from typing import Any
 
 import torch
@@ -1012,6 +1013,20 @@ def unified_attention(
     # path (used when max_seqlen_q > 1) reads TILE_SIZE_PREFILL.
     if tuned_large_head:
         TILE_SIZE_PREFILL = 128
+
+    # C2O v0.0.1a: env-tunable decode path (unset = stock behavior).
+    # Applies to pure-decode calls only (max_seqlen_q <= 1); prefill
+    # (max_seqlen_q > 1) always keeps stock tile/warp/stage parameters.
+    _c2o_tile = os.environ.get("C2O_ATTN_TILE")
+    _c2o_warps = os.environ.get("C2O_ATTN_WARPS")
+    _c2o_stages = os.environ.get("C2O_ATTN_STAGES")
+    if max_seqlen_q <= 1 and (_c2o_tile or _c2o_warps or _c2o_stages):
+        if _c2o_tile:
+            TILE_SIZE_DECODE = int(_c2o_tile)
+        if _c2o_warps:
+            launch_num_warps = int(_c2o_warps)
+        if _c2o_stages:
+            launch_num_stages = int(_c2o_stages)
 
     # USE_TD requires BLOCK_SIZE % TILE_SIZE == 0 (enforced by a
     # ``tl.static_assert`` in the kernel).  The default prefill tile
