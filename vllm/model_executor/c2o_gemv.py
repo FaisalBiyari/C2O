@@ -39,12 +39,12 @@ def _c2o_gemv_kernel(
 
 # per-N configs from the 2026-11-15 microbench (MI250X GCD, K=5120)
 _CFGS = {
-    4352: (16, 256, 4),   # gate_up (gate+up fused, all 64 layers)
-    2176: (2, 512, 2),    # down_proj (all 64 layers)
-    3584: (8, 256, 4),    # qkv full-attention (16 layers)
-    1280: (4, 512, 2),    # GDN in_proj_qkv (48 layers)
-    768: (2, 512, 2),     # O proj / GDN in_proj_z / GDN out_proj
-    31040: (2, 256, 2),   # lm_head (vocab-parallel shard)
+    4352: (64, 256, 8),   # gate_up (gate+up fused, all 64 layers)
+    2176: (32, 256, 4),   # down_proj (all 64 layers)
+    3584: (32, 256, 4),   # qkv full-attention (16 layers)
+    1280: (16, 256, 4),   # GDN in_proj_qkv (48 layers)
+    768: (16, 256, 4),    # O proj / GDN in_proj_z / GDN out_proj
+    31040: (128, 256, 8), # lm_head (vocab-parallel shard)
     6: (2, 512, 2),       # GDN in_proj_a / in_proj_b
 }
 _DEFAULT = (8, 256, 4)
