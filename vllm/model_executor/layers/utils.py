@@ -683,6 +683,23 @@ def dispatch_unquantized_gemm(
     linear_backend: str = "auto",
 ) -> Callable[..., torch.Tensor]:
     if current_platform.is_rocm():
+        # C2O v0.0.3-gemm: env-gated Triton M=1 GEMV fast path (gfx90a).
+        # C2O_GEMV=1 routes eligible decode GEMMs to the Triton kernel
+        # (model_executor/c2o_gemv.py); everything else stays on stock.
+        import os as _os
+
+        if _os.environ.get("C2O_GEMV", "0") == "1":
+            from vllm.model_executor.c2o_gemv import gemv_fast_path as _c2o_gemv
+            _c2o_stock_rocm_gemm = rocm_unquantized_gemm
+
+            def c2o_gated_rocm_gemm(layer, x, weight, bias=None):
+                if x.is_cuda:
+                    y = _c2o_gemv(x, weight)
+                    if y is not None:
+                        return y
+                return _c2o_stock_rocm_gemm(layer, x, weight, bias)
+
+            return c2o_gated_rocm_gemm
         return rocm_unquantized_gemm
     elif current_platform.is_cpu():
         return cpu_unquantized_gemm
