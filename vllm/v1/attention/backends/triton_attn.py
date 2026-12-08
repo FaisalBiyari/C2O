@@ -59,7 +59,10 @@ logger = init_logger(__name__)
 # constants
 MIN_LAUNCH_GRID_SIZE_2D = 128  # Minimum launch grid size of 2D kernel
 # C2O v0.0.1a: env-tunable (stock default 16).
-NUM_PAR_SOFTMAX_SEGMENTS = int(os.environ.get("C2O_ATTN_SEGMENTS", 16))
+# C2O v0.0.1: default 64 (was 16 in stock vLLM). Flash-decode split-KV at 64
+# segments saturates HBM read at long context (240K decode 25.64 -> 50.46 t/s
+# on 8x MI250 GCD, Qwen3.8-27B TP8). Env override retained for A/B work.
+NUM_PAR_SOFTMAX_SEGMENTS = int(os.environ.get("C2O_ATTN_SEGMENTS", 64))
 
 
 @dataclass
