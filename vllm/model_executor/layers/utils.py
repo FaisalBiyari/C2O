@@ -420,6 +420,16 @@ def rocm_unquantized_gemm_impl(
     )
 
     if use_wvsplitk:
+        # C2O v0.0.8: wvSplitK row-count cliff bypass (gfx90a MI250X GCD).
+        # wvSplitK at n=3/n=5 rows runs 3.6-10x slower than n=1/n=4
+        # (measured 2026-11-19, see c2o_pad_gemm.py); n=3 is the MTP verify
+        # batch (K+1, K=2). Pads to the next fast row count when enabled.
+        # Env gate C2O_PAD_GEMM=1; default 0 = stock wvSplitK unchanged.
+        from vllm.model_executor.c2o_pad_gemm import pad_gemm_fast_path
+        y = pad_gemm_fast_path(x, weight, bias, cu_count)
+        if y is not None:
+            logger.info_once("C2O v0.0.8: wvSplitK row-pad fast path ACTIVE")
+            return y.reshape(*x.shape[:-1], weight.shape[0])
         # The skinny kernels assume contiguous K elements. A shape-preserving
         # reshape can retain a transposed activation's non-contiguous strides.
         # Note: Only build that view inside the branches that consume it.

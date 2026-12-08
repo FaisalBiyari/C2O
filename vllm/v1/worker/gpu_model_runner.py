@@ -4,6 +4,7 @@
 import functools
 import gc
 import itertools
+import os
 import threading
 import time
 from collections import defaultdict
@@ -3988,6 +3989,22 @@ class GPUModelRunner(
                 self._prepare_inputs(scheduler_output, num_scheduled_tokens_np)
             )
 
+            # C2O v0.0.8-lctx (env C2O_EAGER_LCTX_TOKENS, default 0 = off):
+            # at long context, ROCm graph input staging + submission scales with
+            # context and is exposed as GPU-idle (240K: 12 ms/round inside
+            # hipGraphLaunch#1 with the GPU 0-1% busy); eager per-kernel
+            # launches hide inside the ~65% GPU idle there, while at short
+            # context (GPU 96% busy) graphs remain strictly better.
+            c2o_eager_lctx = int(os.environ.get("C2O_EAGER_LCTX_TOKENS", "0"))
+            c2o_force_eager = bool(
+                c2o_eager_lctx
+                and num_reqs
+                and int(
+                    self.input_batch.num_computed_tokens_cpu[:num_reqs].max()
+                    + max_num_scheduled_tokens
+                )
+                > c2o_eager_lctx
+            )
             (
                 cudagraph_mode,
                 batch_desc,
@@ -4004,6 +4021,7 @@ class GPUModelRunner(
                 allow_microbatching=self._allow_microbatching(
                     num_reqs, num_scheduled_tokens_np
                 ),
+                force_eager=c2o_force_eager,
             )
 
             logger.debug(
