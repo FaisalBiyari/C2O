@@ -46,6 +46,11 @@ from vllm.v1.attention.ops.triton_unified_attention import (
     MAX_3D_QUERY_LEN,
     unified_attention,
 )
+from vllm.v1.attention.ops.c2o_decode_attention import (
+    c2o_decode_kernel_enabled,
+    c2o_unified_attention_decode,
+)
+
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     KVQuantMode,
@@ -706,6 +711,45 @@ class TritonAttentionImpl(AttentionImpl):
         softmax_segm_expsum = attn_metadata.softmax_segm_expsum
 
         mm_prefix_range_tensor = attn_metadata.mm_prefix_range_tensor
+
+        # C2O v0.0.3-dev: env-gated specialized decode kernel
+        # (vllm/v1/attention/ops/c2o_decode_attention.py). Strict shape
+        # preconditions below; ANY mismatch falls through to the stock path.
+        if (
+            c2o_decode_kernel_enabled()
+            and max_seqlen_q == 1
+            and num_actual_tokens == 1
+            and attn_metadata.causal
+            and self._kv_quant_mode == KVQuantMode.NONE
+            and self.sinks is None
+            and self.alibi_slopes is None
+            and not self.logits_soft_cap
+            and self.sliding_window[0] < 0
+            and mm_prefix_range_tensor is None
+            and attn_metadata.rswa_prefix_lens is None
+            and self.num_kv_heads == 1
+            and key_cache.shape[1] == 16  # KV page size (impl has no block_size attr)
+            and self.head_size == 256
+            and query.dtype == torch.bfloat16
+        ):
+            c2o_unified_attention_decode(
+                q=query[:num_actual_tokens],
+                k=key_cache,
+                v=value_cache,
+                out=output[:num_actual_tokens],
+                cu_seqlens_q=cu_seqlens_q,
+                seqused_k=seqused_k,
+                block_table=block_table,
+                softmax_scale=self.scale,
+                num_par_softmax_segments=num_par_softmax_segments,
+                softmax_segm_output=softmax_segm_output,
+                softmax_segm_max=softmax_segm_max,
+                softmax_segm_expsum=softmax_segm_expsum,
+                tile_size=int(os.environ.get("C2O_DECODE_TILE", "16")),
+                num_warps=int(os.environ.get("C2O_DECODE_WARPS", "4")),
+                num_stages=int(os.environ.get("C2O_DECODE_STAGES", "3")),
+            )
+            return output
 
         unified_attention(
             q=query[:num_actual_tokens],

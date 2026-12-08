@@ -338,18 +338,6 @@ def rocm_unquantized_gemm_impl(
 
         return linear_batch_invariant(x, weight, bias)
 
-    # C2O v0.0.3-gemm: Triton M=1 GEMV fast path (gfx90a, env C2O_GEMV=1).
-    # Placed in the custom-op impl so BOTH the eager path (LinearMethod.apply
-    # -> torch.ops.vllm.rocm_unquantized_gemm) and the torch.compiled path
-    # (graph node -> custom op) converge here. gemv_fast_path returns None
-    # unless enabled AND eligible (M=1, bf16, contiguous, tile-divisible);
-    # otherwise the stock wvSplitK/F.linear path runs unchanged.
-    from vllm.model_executor.c2o_gemv import gemv_fast_path
-    y = gemv_fast_path(x, weight)
-    if y is not None:
-        logger.info_once("C2O v0.0.3-gemm: Triton M=1 GEMV fast path ACTIVE")
-        return y
-
     from vllm.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950
 
     n = x.numel() // x.size(-1)
