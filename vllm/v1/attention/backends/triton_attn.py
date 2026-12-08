@@ -59,10 +59,17 @@ logger = init_logger(__name__)
 # constants
 MIN_LAUNCH_GRID_SIZE_2D = 128  # Minimum launch grid size of 2D kernel
 # C2O v0.0.1a: env-tunable (stock default 16).
-# C2O v0.0.1: default 64 (was 16 in stock vLLM). Flash-decode split-KV at 64
-# segments saturates HBM read at long context (240K decode 25.64 -> 50.46 t/s
-# on 8x MI250 GCD, Qwen3.8-27B TP8). Env override retained for A/B work.
-NUM_PAR_SOFTMAX_SEGMENTS = int(os.environ.get("C2O_ATTN_SEGMENTS", 64))
+# C2O v0.0.2: default 256 (stock vLLM 16; v0.0.1 shipped 64).
+# Isolated kernel microbench (2026-11-15): the 3D flash-decode grid is
+# (1, num_kv_heads, num_segments), so segment count IS the CTA count.
+# Per-layer KV streaming scales ~linearly with CTAs: 64 seg = 589 GB/s,
+# 128 = 803, 256 = 964 GB/s (63% of the 1533 GB/s boosted HBM ceiling);
+# 512/1024 regressed (per-CTA work too small).
+# In-server (8x MI250 GCD, Qwen3.8-27B TP8, 240K decode):
+#   stock 16 seg: 25.64 t/s | v0.0.1 64 seg: 50.45 t/s | v0.0.2 256 seg: 60.81 t/s
+# TILE=16 / num_warps=4 remain the stock defaults (tuned, optimal).
+# Env override retained for A/B work.
+NUM_PAR_SOFTMAX_SEGMENTS = int(os.environ.get("C2O_ATTN_SEGMENTS", 256))
 
 
 @dataclass
