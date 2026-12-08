@@ -6,6 +6,8 @@ measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 - **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
 - **Footprint:** 9 files, +563 lines, −1 line. No C++/`csrc` changes. No new dependencies.
 - **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:main`
+  (full upstream ancestry is retained — `git log` reaches the real vLLM history, so blame
+  and `git bisect` work across the base)
 - **License:** Apache-2.0 (unchanged from upstream)
 
 > **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
@@ -109,15 +111,19 @@ HIP attention kernel measured **1.77–1.84× slower** than stock and lives on t
 
 | Tag | Commit | Change |
 |---|---|---|
-| `v0.0.1` | `b952e3c` | env plumbing + split-KV segments 16 → 64 |
-| `v0.0.2` | `78b59b0` | segments → 256 |
-| `v0.0.3` | `635804d` | env-gated M=1 GEMV + env-tunable 2D prefill config |
-| `v0.0.8` | `a3d1265` | GEMM fast path: row-pad bypass + skinny GEMM |
-| `v0.0.9` | `35bebba` | per-(shape,M) small-M dispatch + Triton small-M kernel |
-| `v0.10.0` | `35bebba` | code-identical to v0.0.9 (release cut) |
-| `v0.11.0` | `35bebba` | code-identical to v0.10.0 — differs only at deployment level |
+| `c2o-v0.0.1` | `619ee70` | env plumbing + split-KV segments 16 → 64 |
+| `c2o-v0.0.2` | `ec22842` | segments → 256 |
+| `c2o-v0.0.3` | `f478aac` | env-gated M=1 GEMV + env-tunable 2D prefill config |
+| `c2o-v0.0.8` | `4ec73d9` | GEMM fast path: row-pad bypass + skinny GEMM |
+| `c2o-v0.0.9` | `653757c` | per-(shape,M) small-M dispatch + Triton small-M kernel |
+| `c2o-v0.10.0` | `653757c` | code-identical to v0.0.9 (release cut) |
+| `c2o-v0.11.0` | `673b07e` | code-identical to v0.10.0 — differs only at deployment level |
 
-Branch `c2o/v0.0.3-dev` (`543ea59`) preserves the abandoned custom decode kernel.
+Tags are namespaced `c2o-*` because upstream vLLM already owns `v0.10.0` / `v0.11.0`.
+The base import commit is upstream `v0.33.0` (`4ba787e`); the first C2O commit is
+`3483fd9` (v0.0.1a env plumbing).
+
+Branch `c2o/v0.0.3-dev` (`227309d`) preserves the abandoned custom decode kernel.
 
 > `v0.11.0`'s actual behavioural change is **per-profile NCCL protocol selection**
 > (Simple for prefill, LL for MTP decode) plus extra hipBLASLt `TunableOp` cache entries.
@@ -145,7 +151,7 @@ Standard vLLM source-build workflow against ROCm:
 
 ```bash
 git clone https://github.com/FaisalBiyari/C2O.git
-cd C2O && git checkout v0.11.0
+cd C2O && git checkout c2o-v0.11.0
 # ROCm build env per upstream docs, then:
 pip install -e .
 vllm serve <model> --tensor-parallel-size 8 --attention-backend TRITON_ATTN
