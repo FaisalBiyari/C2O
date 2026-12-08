@@ -1,4 +1,9 @@
 <!-- markdownlint-disable MD001 MD041 -->
+<!-- FORK BANNER (C2O) -->
+> **This is a fork of [vllm-project/vllm](https://github.com/vllm-project/vllm), based on tag `v0.33.0`.**
+> **C2O (CDNA 2 Optimized vLLM)** adds env-gated decode-attention and small-M GEMM fast paths for gfx90a / MI250X: 9 files, +563 lines, no C++ changes.
+> **See [FORK.md](FORK.md)** for the delta, environment variables, measured results and version history.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/vllm-project/vllm/main/docs/assets/logos/vllm-logo-text-dark.png">

@@ -1,0 +1,162 @@
+# C2O — CDNA 2 Optimized vLLM
+
+Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
+measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
+
+- **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
+- **Footprint:** 9 files, +563 lines, −1 line. No C++/`csrc` changes. No new dependencies.
+- **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:main`
+- **License:** Apache-2.0 (unchanged from upstream)
+
+> **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
+> source was verified **byte-identical to upstream tag `v0.33.0` across all 3038 compared
+> `.py` files**, so the C2O delta re-bases onto upstream cleanly, with no ROCm-patch noise.
+
+---
+
+## What it changes
+
+Two mechanisms. Both are **source-level and env-gated**, so an untouched install behaves
+like stock vLLM.
+
+### 1. Decode attention — split-KV segment tuning
+
+Long-context decode on MI250X is **HBM-bandwidth bound**, not compute bound. The stock
+Triton flash-decode path split-KV'd into 16 parallel softmax segments, which left HBM
+read bandwidth unsaturated at long context. Raising the segment count saturates it.
+
+- `v1/attention/backends/triton_attn.py` — `NUM_PAR_SOFTMAX_SEGMENTS` 16 → **256** (env-tunable)
+- `v1/attention/ops/triton_unified_attention.py` — env overrides for decode **and**
+  prefill tile / warps / stages / BLOCKM, decode-only vs prefill-only scoped so one knob
+  can never silently regress the other phase
+
+This is the single largest win in the fork.
+
+### 2. Small-M GEMM fast paths
+
+At `M = 1..5` (single-token decode, and MTP `K=2` verify at 2..5 tokens) `rocBLASLt`
+picks a poor `wvSplitK` kernel — a row-count cliff. Four modules hook the top of
+`rocm_unquantized_gemm_impl`:
+
+| Module | What it does |
+|---|---|
+| `c2o_gemv.py` | Triton M=1 GEMV fast path |
+| `c2o_pad_gemm.py` | Pads the row count past the cliff (n3→4, n5→6) via a persistent no-zero-fill buffer |
+| `c2o_skinny_gemm.py` | Native-M (2..5) Triton skinny GEMM for the winning TP-shard shapes |
+| `c2o_smallm_dispatch.py` + `c2o_smm.py` | Measured `(N,K) → {M: backend}` dispatch table (pad / wvK / mm / tri), taking priority over the above |
+
+Gated to `gfx90a` + fp16/bf16 + 2D + `2 ≤ n ≤ 5` + `k % 8`, with the `wvSplitK` row
+constraints, plus engagement counters so you can *prove* a fast path is live rather than
+assuming it.
+
+---
+
+## Environment variables
+
+**Only `C2O_ATTN_SEGMENTS` is on by default.** Everything else defaults to stock vLLM
+behaviour or `0`.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `C2O_ATTN_SEGMENTS` | `256` | Parallel softmax segments for decode split-KV (stock = 16) |
+| `C2O_ATTN_TILE` | unset | Decode tile size override (decode only: `max_seqlen_q ≤ 1`) |
+| `C2O_ATTN_WARPS` | unset | Decode launch warps |
+| `C2O_ATTN_STAGES` | unset | Decode launch stages |
+| `C2O_PREFILL_BLOCKM` | unset | Prefill BLOCKM (prefill only: `max_seqlen_q > 1`) |
+| `C2O_PREFILL_TILE` | unset | Prefill tile size |
+| `C2O_PREFILL_WARPS` | unset | Prefill warps |
+| `C2O_PREFILL_STAGES` | unset | Prefill stages |
+| `C2O_GEMV` | `0` | M=1 Triton GEMV fast path |
+| `C2O_PAD_GEMM` | `0` | wvSplitK row-cliff bypass |
+| `C2O_SKINNY_GEMM` | `0` | Native-M skinny Triton GEMM |
+| `C2O_SMALLM_DISPATCH` | `0` | Measured per-(shape,M) dispatch table |
+| `C2O_FORCE_MM` | `0` | Hybrid: M≥2 → TunableOp-tuned hipBLASLt, M=1 → v0.0.8 path |
+| `C2O_SMALLM_VERBOSE` | `0` | Log dispatch decisions per (N,K,M) once |
+| `C2O_SHAPE_CENSUS` | unset | Write a GEMM shape census to this path |
+| `C2O_EAGER_LCTX_TOKENS` | `0` | Drop below a token threshold out of the CUDA-graph path |
+
+Production profile used in the lab:
+
+```bash
+export C2O_ATTN_SEGMENTS=256
+export C2O_PREFILL_BLOCKM=128
+export C2O_PAD_GEMM=1
+export C2O_SKINNY_GEMM=1
+export C2O_SMALLM_DISPATCH=1
+```
+
+---
+
+## Results (8× MI250X GCD, TP8, bf16)
+
+| Stage | Measurement |
+|---|---|
+| Stock vLLM 0.33.0, 240K decode | 25.64 tok/s |
+| + segments 16 → 64 (v0.0.1) | 50.46 tok/s |
+| + segments → 256 (v0.0.2) | 60.81 tok/s |
+| Prefill 240K, `BLOCKM=128` (v0.0.3) | 2.44× vs stock |
+| v0.11.0, MTP:2, C1 | 162.28 tok/s @1K · 88.83 tok/s @240K |
+| v0.11.0, no-MTP, C3 | 192.96 tok/s agg @1K · 113.11 @240K |
+
+**Ceiling reached.** 240K decode is pinned at ~60.6 t/s by HBM bandwidth. The v0.0.4
+campaign established that no attention kernel can beat it on this hardware — the custom
+HIP attention kernel measured **1.77–1.84× slower** than stock and lives on the
+`c2o/v0.0.3-dev` branch as a documented dead end.
+
+---
+
+## Version history
+
+| Tag | Commit | Change |
+|---|---|---|
+| `v0.0.1` | `b952e3c` | env plumbing + split-KV segments 16 → 64 |
+| `v0.0.2` | `78b59b0` | segments → 256 |
+| `v0.0.3` | `635804d` | env-gated M=1 GEMV + env-tunable 2D prefill config |
+| `v0.0.8` | `a3d1265` | GEMM fast path: row-pad bypass + skinny GEMM |
+| `v0.0.9` | `35bebba` | per-(shape,M) small-M dispatch + Triton small-M kernel |
+| `v0.10.0` | `35bebba` | code-identical to v0.0.9 (release cut) |
+| `v0.11.0` | `35bebba` | code-identical to v0.10.0 — differs only at deployment level |
+
+Branch `c2o/v0.0.3-dev` (`543ea59`) preserves the abandoned custom decode kernel.
+
+> `v0.11.0`'s actual behavioural change is **per-profile NCCL protocol selection**
+> (Simple for prefill, LL for MTP decode) plus extra hipBLASLt `TunableOp` cache entries.
+> Those live in the launcher environment and the wheel-side data, **not** in vLLM source —
+> which is why they are not commits here.
+
+---
+
+## Relationship to C2E
+
+[C2E](https://github.com/FaisalBiyari/C2E) delivers the **same optimisations as a vLLM
+plugin wheel** (`vllm.general_plugins` entry point) instead of a fork — no vLLM source
+edits, and it tracks newer vLLM (0.34.0).
+
+- **C2E** → how these optimisations are *shipped*.
+- **C2O** → how they were *developed*, and the forked-source form of record.
+
+The fork's `v0.0.8` / `v0.0.9` commits cross-reference their C2E wheel equivalents.
+
+---
+
+## Build & run
+
+Standard vLLM source-build workflow against ROCm:
+
+```bash
+git clone https://github.com/FaisalBiyari/C2O.git
+cd C2O && git checkout v0.11.0
+# ROCm build env per upstream docs, then:
+pip install -e .
+vllm serve <model> --tensor-parallel-size 8 --attention-backend TRITON_ATTN
+```
+
+The lab instead runs these trees as a **PYTHONPATH overlay** on a stock wheel — cheaper
+than a full rebuild and good enough for A/B work:
+
+```bash
+mkdir overlay && ln -s "$PWD/vllm" overlay/vllm
+PYTHONPATH="$PWD/overlay" python -m vllm.entrypoints.openai.api_server ...
+```
+
+Because the delta is env-gated, set the variables above to engage the fast paths.
