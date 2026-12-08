@@ -420,6 +420,25 @@ def rocm_unquantized_gemm_impl(
     )
 
     if use_wvsplitk:
+        # C2O v0.0.9-conc: per-(shape, M) backend dispatch (11-20 graph-capture
+        # sweep; C2O_SMALLM_DISPATCH=1; default off = v0.0.8 behavior unchanged).
+        from vllm.model_executor import c2o_smallm_dispatch as _smm
+        _b = _smm.backend_for(n, k, m)
+        if _b == "tri":
+            from vllm.model_executor import c2o_smm
+            _y = c2o_smm.smm_gemm(x, weight)
+            if _y is not None:
+                return _y.reshape(*x.shape[:-1], weight.shape[0])
+        if _b == "mm":
+            if _smm._FORCE_MM and (m, n) not in _smm._mmseen:
+                _smm._mmseen.add((m, n))
+                print(f"[C2O-MM] N={m} M={n} contig={x.is_contiguous()} stride={tuple(x.stride())} shape={tuple(x.shape)}", flush=True)
+            out = torch.nn.functional.linear(x, weight, bias)
+            return out.reshape(*x.shape[:-1], weight.shape[0])
+        if _b == "wvK":
+            x_view = x.reshape(-1, x.size(-1)).contiguous()
+            out = ops.wvSplitK(weight, x_view, cu_count, bias)
+            return out.reshape(*x.shape[:-1], weight.shape[0])
         # C2O v0.0.8: wvSplitK row-count cliff bypass (gfx90a MI250X GCD).
         # wvSplitK at n=3/n=5 rows runs 3.6-10x slower than n=1/n=4
         # (measured 2026-11-19, see c2o_pad_gemm.py); n=3 is the MTP verify
