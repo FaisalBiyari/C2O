@@ -5,10 +5,28 @@ measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 
 - **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
 - **Footprint:** 9 files, +563 lines, −1 line. No C++/`csrc` changes. No new dependencies.
-- **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:main`
+- **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:c2o`
   (full upstream ancestry is retained — `git log` reaches the real vLLM history, so blame
   and `git bisect` work across the base)
 - **License:** Apache-2.0 (unchanged from upstream)
+
+## Repository layout (important)
+
+This repository is a **GitHub network fork** of `vllm-project/vllm`, kept attached to
+upstream so the **"Sync fork"** feature works.
+
+| Branch | Content |
+|---|---|
+| `c2o` **(default)** | The C2O line: upstream `v0.33.0` (`4ba787e`) + 12 C2O commits |
+| `main` | Verbatim copy of upstream `main` — reserved for 1-click **Sync fork** |
+| `dev/v0.0.3-decode-kernel` | Abandoned custom decode kernel (dead end, preserved) |
+
+`main` intentionally carries **no C2O changes**: it exists so upstream can be synced into
+the fork without touching the C2O line. C2O is based on the `v0.33.0` **release tag**, which
+is an ancestor of upstream `main`, so the merge-base is clean and no history was rewritten.
+
+To move C2O onto newer upstream: sync `main`, then rebase the 12 commits of `c2o` onto it
+(the delta is 9 C2O files + `FORK.md`/`README` — small and mechanical).
 
 > **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
 > source was verified **byte-identical to upstream tag `v0.33.0` across all 3038 compared
@@ -103,7 +121,7 @@ export C2O_SMALLM_DISPATCH=1
 **Ceiling reached.** 240K decode is pinned at ~60.6 t/s by HBM bandwidth. The v0.0.4
 campaign established that no attention kernel can beat it on this hardware — the custom
 HIP attention kernel measured **1.77–1.84× slower** than stock and lives on the
-`c2o/v0.0.3-dev` branch as a documented dead end.
+`dev/v0.0.3-decode-kernel` branch as a documented dead end.
 
 ---
 
@@ -123,7 +141,7 @@ Tags are namespaced `c2o-*` because upstream vLLM already owns `v0.10.0` / `v0.1
 The base import commit is upstream `v0.33.0` (`4ba787e`); the first C2O commit is
 `3483fd9` (v0.0.1a env plumbing).
 
-Branch `c2o/v0.0.3-dev` (`227309d`) preserves the abandoned custom decode kernel.
+Branch `dev/v0.0.3-decode-kernel` (`227309d`) preserves the abandoned custom decode kernel.
 
 > `v0.11.0`'s actual behavioural change is **per-profile NCCL protocol selection**
 > (Simple for prefill, LL for MTP decode) plus extra hipBLASLt `TunableOp` cache entries.
