@@ -95,7 +95,7 @@ behaviour or `0`.
 | `C2O_SHAPE_CENSUS` | unset | Write a GEMM shape census to this path |
 | `C2O_EAGER_LCTX_TOKENS` | `0` | Drop below a token threshold out of the CUDA-graph path |
 
-Production profile used in the lab:
+Full lab production profile (matches both v0.11.0 launchers):
 
 ```bash
 export C2O_ATTN_SEGMENTS=256
@@ -103,7 +103,19 @@ export C2O_PREFILL_BLOCKM=128
 export C2O_PAD_GEMM=1
 export C2O_SKINNY_GEMM=1
 export C2O_SMALLM_DISPATCH=1
+export C2O_FORCE_MM=1        # TunableOp hybrid: M=1 -> wvSplitK, M>=2 -> tuned hipBLASLt
+export C2O_SMALLM_VERBOSE=1  # one-line dispatch decision log per (N,K,M); drop for quiet runs
 ```
+
+> `C2O_ATTN_SEGMENTS=256` is already the compiled-in default, so it is listed for
+> explicitness, not necessity. The other five are required to reproduce the measured
+> numbers — **without them the GEMM levers stay off and you are effectively running
+> v0.0.2 decode behaviour.**
+>
+> Not expressible as source: the v0.11.0 per-profile transport setting
+> `NCCL_PROTO=Simple` (prefill/concurrency) vs `NCCL_PROTO=LL` (MTP:2 decode) is a
+> launcher environment variable, and the hipBLASLt `TunableOp` algorithm cache ships with
+> the C2E wheel rather than this fork. See §Relationship to C2E.
 
 ---
 
