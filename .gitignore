@@ -253,4 +253,4 @@ vllm/grpc/vllm_engine_pb2.pyi
 csrc/cpu/cpu_attn_dispatch_generated.h
 
 # C2O: ship the TunableOp algorithm cache (upstream ignores *.csv globally)
-!tunableop/tunableop-cache-gfx90a.csv
+!tunableop/tunableop-cache-gfx90a0.csv

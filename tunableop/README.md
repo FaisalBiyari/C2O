@@ -7,7 +7,7 @@ the hybrid is roughly neutral. This directory carries the cache the lab measured
 
 ## File
 
-`tunableop-cache-gfx90a.csv` — 64 lines: 5 `Validator` rows + 59 tuned GEMM keys.
+`tunableop-cache-gfx90a0.csv` — 64 lines: 5 `Validator` rows + 59 tuned GEMM keys.
 
 The `.csv` extension is the honest one. Upstream TunableOp examples often use
 `...json`; **the content is comma-separated, not JSON.**
@@ -37,24 +37,40 @@ ROCm — re-tune as below rather than trusting these numbers.
 Torch rewrites `NAME.EXT` into `NAME?.EXT` and `glob()`s it, then **merges every
 matching file** (`torch/cuda/tunable.py`). So:
 
-| You set | Torch reads |
-|---|---|
-| `.../tunableop-cache-gfx90a.csv` | `.../tunableop-cache-gfx90a?.csv` |
-| `.../cache%d.json` | `.../cache?.json` |
-| unset | `tunableop_results?.csv` (cwd) |
+| You set | Torch expands to | Matches |
+|---|---|---|
+| `.../cache-gfx90a.csv` | `.../cache-gfx90a?.csv` | `cache-gfx90a0.csv`, `…a1.csv`, … |
+| `.../cache%d.json` | `.../cache?.json` | `cache0.json`, … |
+| unset | `tunableop_results?.csv` | that pattern, in the cwd |
 
-This is why a launcher pointing at `tunable_cache.json` is *not* broken when only
-`tunable_cache0.json … tunable_cache7.json` exist — the `?` swallows each rank digit.
-A single file also works for all ranks: this one is a **strict superset** (verified —
-it contains every row present in the lab's per-rank files, and every row the C2E
-wheel ships).
+The `?` must consume **exactly one character**. That has two consequences people get
+wrong:
+
+- ❌ `FILENAME=cache-gfx90a0.csv` expands to `cache-gfx90a0?.csv` and matches **nothing** —
+  including the file it is named after. TunableOp loads zero algorithms and says nothing;
+  the only symptom is `C2O_FORCE_MM` quietly failing to help.
+- ❌ `FILENAME=cache-gfx90a-.csv` looking for `cache-gfx90a-0.csv` also matches nothing,
+  because the `?` lands *after* the hyphen.
+
+✅ **Correct pairing here:** the file is `tunableop-cache-gfx90a0.csv` and the launcher sets
+`FILENAME=…/tunableop-cache-gfx90a.csv` (no digit). The stem is deliberately one character
+short of the filename. This mirrors the lab convention, where `tunable_cache.json` matches
+`tunable_cache0.json … tunable_cache7.json`.
+
+This is why a launcher pointing at a file that does not literally exist is *not* a bug —
+and why a launcher pointing at a file that **does** exist may silently be one.
+
+The shipped file is a single cache for all ranks: it is a **strict superset**, verified to
+contain every row present in the lab's per-rank files and every row the C2E wheel ships.
+To add real per-rank caches later, drop in `…a1.csv`, `…a2.csv`, … and they merge
+automatically.
 
 ## Consuming it
 
 ```bash
 export PYTORCH_TUNABLEOP_ENABLED=1
 export PYTORCH_TUNABLEOP_TUNING=0            # 0 = consume, do not re-tune
-export PYTORCH_TUNABLEOP_FILENAME="$PWD/tunableop/tunableop-cache-gfx90a.csv"
+export PYTORCH_TUNABLEOP_FILENAME="$PWD/tunableop/tunableop-cache-gfx90a.csv"  # no digit: see above
 ```
 
 ## Generating your own (different GPU or ROCm)
@@ -75,6 +91,9 @@ Two traps that cost the lab real time:
    measured ~25 % slower than the control.
 2. **Flush needs a clean exit.** The results file is written at shutdown; `kill -9`
    loses the whole run.
+3. **Verify the glob, not the intent.** After choosing a name, confirm it resolves:
+   `python3 -c 'import glob;print(glob.glob("<FILENAME>".replace(".","?.")))'` — it must
+   list your cache. Zero matches is a silent, performance-only failure.
 
 ## Relationship to the C2E plugin
 
