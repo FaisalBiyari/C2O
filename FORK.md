@@ -72,9 +72,27 @@ picks a poor `wvSplitK` kernel — a row-count cliff. Four modules hook the top 
 | `c2o_skinny_gemm.py` | Native-M (2..5) Triton skinny GEMM for the winning TP-shard shapes |
 | `c2o_smallm_dispatch.py` + `c2o_smm.py` | Measured `(N,K) → {M: backend}` dispatch table (pad / wvK / mm / tri), taking priority over the above |
 
-Gated to `gfx90a` + fp16/bf16 + 2D + `2 ≤ n ≤ 5` + `k % 8`, with the `wvSplitK` row
-constraints, plus engagement counters so you can *prove* a fast path is live rather than
+Axis names differ between upstream's block and the C2O modules. In the table below
+**tokens** = rows of `x` (upstream calls this `n`, the modules call it `m`), **out** =
+`weight.shape[0]`, **hidden** = `x.shape[1]`.
+
+| Path | Tokens accepted | Extra conditions |
+|---|---|---|
+| `C2O_GEMV` | `1` | bf16, contiguous, `out`/`hidden` divisible by the tile/block config |
+| `C2O_PAD_GEMM` | `3` or `5` (padded to `4` / `6`) | bf16 or fp16, contiguous, upstream `weight_ok_for_wvsplitk` |
+| `C2O_SKINNY_GEMM` | `2..8` | bf16, contiguous |
+| `C2O_SMALLM_DISPATCH` | `1..5` (the upstream `wvSplitK` window) | `(out, hidden)` present in the measured table; selects pad / wvK / mm / tri |
+
+Every path returns `None` when ineligible, so the caller falls through to stock
+`rocBLAS`/`wvSplitK` unchanged. Engagement counters log each decision so you can **prove** a fast path is live rather than
 assuming it.
+
+> ⚠️ **There is no runtime architecture check.** "gfx90a" appears in docstrings and in the
+> measured dispatch table, but nothing inspects `gcnArchName`. The levers are opt-in
+> precisely because they are *tuned for* MI250X, not *guarded against* other hardware:
+> `c2o_smm`/`c2o_skinny_gemm` also accumulate internally in fp32 and store **bf16**
+> regardless of input dtype. Enabling them on an unmeasured architecture is unvalidated —
+> prefer a numerical spot-check (`temperature=0` output compare) before trusting throughput.
 
 ---
 
