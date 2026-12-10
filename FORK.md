@@ -4,7 +4,9 @@ Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a s
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 
 - **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
-- **Footprint:** 9 files, +563 lines, −1 line. No C++/`csrc` changes. No new dependencies.
+- **Footprint in `vllm/`:** 9 files, +563 lines, −1 line. No C++/`csrc` changes
+  (`csrc/` is untouched across the entire delta) and no new dependencies. Supporting files
+  (`FORK.md`, `README.md`, `.gitignore`, `examples/`, `tunableop/`) are additive.
 - **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:c2o`
   (full upstream ancestry is retained — `git log` reaches the real vLLM history, so blame
   and `git bisect` work across the base)
@@ -30,7 +32,8 @@ the fork without touching the C2O line. C2O is based on the `v0.33.0` **release 
 is an ancestor of upstream `main`, so the merge-base is clean and no history was rewritten.
 
 To move C2O onto newer upstream: sync `main`, then rebase the C2O commits of `c2o` onto it
-(the delta is 9 C2O files + `FORK.md`/`README` — small and mechanical).
+(the delta is 9 Python files plus `FORK.md`/`README`/`examples/`/`tunableop/`/`.gitignore`
+across 17 files, +1147/−3 — small and mechanical).
 
 > **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
 > source was verified **byte-identical to upstream tag `v0.33.0` across all 3038 compared
@@ -177,7 +180,7 @@ edits, and it tracks newer vLLM (0.34.0).
 
 The fork's `v0.0.8` / `v0.0.9` commits cross-reference their C2E wheel equivalents.
 
-`tunableop/tunableop-cache-gfx90a0.csv` is also bundled in the C2E wheel. **Use one source of
+`tunableop/tunableop-cache-gfx90a.csv` is also bundled in the C2E wheel. **Use one source of
 truth** — if both are on the glob pattern, both files are merged and entry order decides
 which value wins per key.
 
@@ -185,12 +188,18 @@ which value wins per key.
 
 ## Build & run
 
+The C2O delta is **pure Python**, so the cheap documented path works — it reuses the
+prebuilt ROCm libraries and installs the checkout in develop mode:
+
 ```bash
 git clone https://github.com/FaisalBiyari/C2O.git
 cd C2O && git checkout c2o          # or: git checkout c2o-v0.11.0
-# set up the ROCm build environment per upstream docs, then:
-pip install -e . --no-build-isolation
+# set up the ROCm environment per docs/getting_started/installation/gpu.rocm.inc.md, then:
+VLLM_USE_PRECOMPILED=1 python3 setup.py develop
 ```
+
+Use a full source build (`uv pip install -e . --no-build-isolation`) only if you also change
+C++/HIP code — C2O does not. See the PYTHONPATH overlay below, which is what the lab uses.
 
 ### Reproducing the lab configuration
 
