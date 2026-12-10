@@ -17,15 +17,19 @@ upstream so the **"Sync fork"** feature works.
 
 | Branch | Content |
 |---|---|
-| `c2o` **(default)** | The C2O line: upstream `v0.33.0` (`4ba787e`) + 12 C2O commits |
+| `c2o` **(default)** | The C2O line: upstream `v0.33.0` (`4ba787e`) + C2O commits |
 | `main` | Verbatim copy of upstream `main` — reserved for 1-click **Sync fork** |
 | `dev/v0.0.3-decode-kernel` | Abandoned custom decode kernel (dead end, preserved) |
+
+Two supporting directories carry what a plain clone needs to reproduce the lab result:
+`examples/` (ready launch scripts, both production profiles) and `tunableop/`
+(the pre-tuned hipBLASLt algorithm cache — see its README for the hardware lock).
 
 `main` intentionally carries **no C2O changes**: it exists so upstream can be synced into
 the fork without touching the C2O line. C2O is based on the `v0.33.0` **release tag**, which
 is an ancestor of upstream `main`, so the merge-base is clean and no history was rewritten.
 
-To move C2O onto newer upstream: sync `main`, then rebase the 12 commits of `c2o` onto it
+To move C2O onto newer upstream: sync `main`, then rebase the C2O commits of `c2o` onto it
 (the delta is 9 C2O files + `FORK.md`/`README` — small and mechanical).
 
 > **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
@@ -112,10 +116,10 @@ export C2O_SMALLM_VERBOSE=1  # one-line dispatch decision log per (N,K,M); drop 
 > numbers — **without them the GEMM levers stay off and you are effectively running
 > v0.0.2 decode behaviour.**
 >
-> Not expressible as source: the v0.11.0 per-profile transport setting
-> `NCCL_PROTO=Simple` (prefill/concurrency) vs `NCCL_PROTO=LL` (MTP:2 decode) is a
-> launcher environment variable, and the hipBLASLt `TunableOp` algorithm cache ships with
-> the C2E wheel rather than this fork. See §Relationship to C2E.
+> The one thing not expressible as a source default is the transport choice:
+> `NCCL_PROTO=Simple` (prefill/concurrency) vs `NCCL_PROTO=LL` (MTP:2 decode) is a launcher
+> environment variable. Both profiles are wired up in `examples/`, and the `TunableOp`
+> algorithm cache that `C2O_FORCE_MM` depends on ships in `tunableop/`.
 
 ---
 
@@ -147,7 +151,7 @@ HIP attention kernel measured **1.77–1.84× slower** than stock and lives on t
 | `c2o-v0.0.8` | `4ec73d9` | GEMM fast path: row-pad bypass + skinny GEMM |
 | `c2o-v0.0.9` | `653757c` | per-(shape,M) small-M dispatch + Triton small-M kernel |
 | `c2o-v0.10.0` | `653757c` | code-identical to v0.0.9 (release cut) |
-| `c2o-v0.11.0` | `673b07e` | code-identical to v0.10.0 — differs only at deployment level |
+| `c2o-v0.11.0` | `7e6adc1` | code-identical to v0.10.0 — differs only at deployment level |
 
 Tags are namespaced `c2o-*` because upstream vLLM already owns `v0.10.0` / `v0.11.0`.
 The base import commit is upstream `v0.33.0` (`4ba787e`); the first C2O commit is
@@ -157,8 +161,8 @@ Branch `dev/v0.0.3-decode-kernel` (`227309d`) preserves the abandoned custom dec
 
 > `v0.11.0`'s actual behavioural change is **per-profile NCCL protocol selection**
 > (Simple for prefill, LL for MTP decode) plus extra hipBLASLt `TunableOp` cache entries.
-> Those live in the launcher environment and the wheel-side data, **not** in vLLM source —
-> which is why they are not commits here.
+> The protocol now lives in `examples/`; the cache lives in `tunableop/`. Neither is a vLLM
+> source change, which is why they are not commits in the version table above.
 
 ---
 
@@ -173,19 +177,36 @@ edits, and it tracks newer vLLM (0.34.0).
 
 The fork's `v0.0.8` / `v0.0.9` commits cross-reference their C2E wheel equivalents.
 
+`tunableop/tunableop-cache-gfx90a.csv` is also bundled in the C2E wheel. **Use one source of
+truth** — if both are on the glob pattern, both files are merged and entry order decides
+which value wins per key.
+
 ---
 
 ## Build & run
 
-Standard vLLM source-build workflow against ROCm:
-
 ```bash
 git clone https://github.com/FaisalBiyari/C2O.git
-cd C2O && git checkout c2o-v0.11.0
-# ROCm build env per upstream docs, then:
-pip install -e .
-vllm serve <model> --tensor-parallel-size 8 --attention-backend TRITON_ATTN
+cd C2O && git checkout c2o          # or: git checkout c2o-v0.11.0
+# set up the ROCm build environment per upstream docs, then:
+pip install -e . --no-build-isolation
 ```
+
+### Reproducing the lab configuration
+
+Two ready launchers, derived from the ones the lab actually runs (local paths removed,
+flags and ordering preserved):
+
+```bash
+export MODEL=/path/to/your/model
+./examples/serve-tp8-mtp2.sh        # TP8 + MTP:2, NCCL_PROTO=LL, max-num-seqs 1
+./examples/serve-tp8-nomtp-c3.sh    # TP8 + no MTP, NCCL_PROTO=Simple, max-num-seqs 3
+```
+
+Each starts with a **purity gate** that asserts `import vllm` really resolves to this
+checkout and that the C2O modules import — it fails loudly instead of silently serving
+stock vLLM. `tunableop/README.md` explains the algorithm cache, its hardware fingerprint
+lock, and how to generate your own for a different GPU or ROCm version.
 
 The lab instead runs these trees as a **PYTHONPATH overlay** on a stock wheel — cheaper
 than a full rebuild and good enough for A/B work:
