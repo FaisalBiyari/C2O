@@ -177,7 +177,7 @@ edits, and it tracks newer vLLM (0.34.0).
 
 The fork's `v0.0.8` / `v0.0.9` commits cross-reference their C2E wheel equivalents.
 
-`tunableop/tunableop-cache-gfx90a.csv` is also bundled in the C2E wheel. **Use one source of
+`tunableop/tunableop-cache-gfx90a0.csv` is also bundled in the C2E wheel. **Use one source of
 truth** — if both are on the glob pattern, both files are merged and entry order decides
 which value wins per key.
 
