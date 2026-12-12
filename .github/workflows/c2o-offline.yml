@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+name: C2O offline regression
+
+on:
+  push:
+    branches:
+      - c2o
+      - integration/upstream-20261213
+    paths:
+      - ".github/workflows/c2o-offline.yml"
+      - "tools/c2o_*.py"
+      - "tests/c2o_offline/**"
+      - "examples/serve-tp8-*.sh"
+      - "vllm/c2o_*.py"
+      - "vllm/model_executor/c2o_*.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c2o-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    if: github.repository == 'FaisalBiyari/C2O'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Run standard-library regression tests
+        run: python3 -m unittest discover -s tests/c2o_offline -v
+      - name: Check shell syntax and C2O Python syntax
+        run: |
+          bash -n examples/serve-tp8-mtp2.sh
+          bash -n examples/serve-tp8-nomtp-c3.sh
+          python3 -m compileall -q tools/c2o_*.py tests/c2o_offline vllm/c2o_*.py vllm/model_executor/c2o_*.py
