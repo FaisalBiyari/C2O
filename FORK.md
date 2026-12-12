@@ -28,12 +28,20 @@ Two supporting directories carry what a plain clone needs to reproduce the lab r
 (the pre-tuned hipBLASLt algorithm cache — see its README for the hardware lock).
 
 `main` intentionally carries **no C2O changes**: it exists so upstream can be synced into
-the fork without touching the C2O line. C2O is based on the `v0.33.0` **release tag**, which
-is an ancestor of upstream `main`, so the merge-base is clean and no history was rewritten.
+the fork without touching the C2O line. The historical base is the `v0.33.0` **release tag**
+(`4ba787e`), not an ancestor of current upstream `main`. The release line and upstream main
+have a common ancestor (`4135590ffe0119dab806d78a7eee6dff3be2618e`) but diverged; 12
+release-line commits are not in main's ancestry. This distinction is important for porting.
 
-To move C2O onto newer upstream: sync `main`, then rebase the C2O commits of `c2o` onto it
-(the delta is 9 Python files plus `FORK.md`/`README`/`examples/`/`tunableop/`/`.gitignore`
-across 17 files, +1147/−3 — small and mechanical).
+As of 2026-12-13, the C2O delta before this documentation correction comprised 19 commits
+across 17 files relative to `v0.33.0`. To upgrade, sync `main`, then start an integration
+branch from the existing C2O head and explicitly replay only the C2O delta onto the
+pinned upstream head (for example, `git rebase --onto origin/main 4ba787e` on the local
+integration branch, not on the protected `c2o` ref). Alternatively, construct a reviewed
+merge that preserves both histories and ports the C2O delta to the upstream tree. Do not
+blindly replay the release-only commits or force-push the stable branch. Resolve source
+and API conflicts, check native ABI compatibility, and qualify correctness and performance
+before promoting any candidate. Updating `main` alone does not update `c2o`.
 
 > **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
 > source was verified **byte-identical to upstream tag `v0.33.0` across all 3038 compared
