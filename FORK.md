@@ -5,7 +5,10 @@
 > plus a reviewed source port of the historical C2O delta. The performance
 > results, original tag baseline, and build notes below describe the historical
 > v0.33.0 line, not the new candidate. See [C2O_INTEGRATION.md](C2O_INTEGRATION.md)
-> for scope, known risks, changed runtime guards, and required tests.
+> for scope, known risks, changed runtime guards, and required tests. The
+> integration candidate replaces the historical persistent GEMM caches with
+> invocation-owned allocator-managed storage; CPU wrapper checks pass, but
+> GPU graph replay, numerical correctness and performance remain unqualified.
 
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.

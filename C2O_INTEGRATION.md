@@ -20,9 +20,11 @@
 
 ## Source port
 
-- Preserve the five C2O GEMM modules, two executable launchers, and TunableOp
-  files byte-for-byte. Keep upstream README and gitignore changes plus the
-  C2O banner/cache exception; preserve Dependabot version-update suppression.
+- At the initial merge, preserve the five C2O GEMM modules, two executable
+  launchers, and TunableOp files byte-for-byte. The GEMM modules have since
+  undergone the workspace and operand safety corrections described below.
+  Keep upstream README and gitignore changes plus the C2O banner/cache
+  exception; preserve Dependabot version-update suppression.
 - Move the default 256 split-KV segments to a CDNA2-only metadata-builder
   instance setting for unquantized KV, outside batch-invariant mode. Keep
   upstream's global 16-segment constant and its adaptive 64/16 scratch ratios.
@@ -48,8 +50,9 @@
 
 - GitHub verified the merge's two exact parents and a delta of 20 files
   against the pinned upstream head, with zero upstream commits missing.
-- All nine retained kernel/launcher/TunableOp blobs match their historical
-  Git blob IDs; the two launcher files retain executable mode.
+- At the initial merge all nine retained kernel/launcher/TunableOp blobs
+  matched their historical Git blob IDs; the two launchers retained executable
+  mode. Subsequent GEMM source changes are separately identified below.
 - Independently reconstructed the exact committed configuration module and
   test file and verified both Git blob SHA-1 identities before executing
   `python -m pytest -q tests/test_c2o_config.py`: **9 passed**. This is a
@@ -59,16 +62,75 @@
 - GPU qualification, full-tree lint/build and integration regression tests
   have not been executed. This candidate is not promoted to `c2o`.
 
+## Workspace ownership and graph capture — source correction
+
+Source commit: `71757ff9c5bafc2aba7be1416ab1f78482609385`.
+Regression-test commit: `142638fdb5985ee0f81ac2a1f104c88abffeb33e`.
+
+- Remove the process-global row-padding and split-K GPU tensor caches.
+  Invocation-local tensors use PyTorch's stream-aware allocator; graph captures
+  use its graph-private pools. The pad tail is still not zero-filled because
+  its rows are discarded. Native wvSplitK selects the operand device and its
+  current CUDA/HIP stream in the pinned upstream C++ source.
+- Split-K starts with an invocation-owned zeroed FP32 accumulator; zero
+  initialization is part of the captured operations. Convert the result once
+  to BF16 rather than allocate and copy a second BF16 output. Restrict each
+  K tile to its assigned split interval, including non-divisible test cases.
+- Share a device and operand guard across dispatch and the four fast-path
+  entry points: ROCm, actual gfx90a device, matching current device, matching
+  positive 2D shapes and K, contiguous storage, supported matching dtype,
+  and signed-int32 element-offset bounds. The Triton GEMV, skinny and small-M
+  paths require BF16; the pad path supports BF16/FP16, rejects bias, and
+  retains the upstream shape constraints. The only new cached values are
+  immutable device architecture metadata, not tensor storage.
+- Shape census file writes are skipped during graph capture. The measured
+  kernel tuning tables remain unchanged.
+
+### Reproduced offline tests
+
+The five changed GEMM module/helper files, the original configuration module
+and test, and both new test files were reconstructed locally and checked
+against their exact Git blob IDs. The five GEMM files passed Python syntax
+compilation. Local Python 3.13.5 / PyTorch 2.10.0+cpu, no Triton or ROCm device:
+
+```sh
+python -m pytest -q --noconftest tests/test_c2o_config.py tests/c2o_cpu tests/c2o_gpu
+# 37 passed, 9 skipped
+```
+
+Of the 37 CPU passes, 9 are the original configuration tests and 28 are new
+host-wrapper cases: operand rejection, actual CPU fallback, mocked FP16/BF16
+padding and split-K accumulation, fresh scratch allocation, and evaluating
+the exact source split-mask expression against CPU tensors. No actual Triton
+kernel was compiled or executed; mocked launches do not prove GPU numerical
+correctness.
+
+Nine hardware cases are collected but skipped in the CPU environment:
+same-shape concurrent streams, independent graph capture/replay with changing
+inputs, and multiple devices in one process, each for the 3-to-4 row pad,
+5-to-6 row pad, and tuned 8-way split-K path. Execute on the matched upstream
+ROCm/native build using `python -m pytest -q --noconftest tests/c2o_gpu`.
+The multi-device cases require at least two gfx90a devices. The graph tests
+intentionally use independent private pools, not concurrently replayed
+graphs sharing a memory pool. Their preliminary numerical comparison uses
+FP32 CPU reference accumulation with BF16 output and explicit 0.02 relative
+and absolute tolerances; expand shape, precision and stress coverage before
+release.
+
+**Status:** source correction and targeted CPU checks complete. Native build,
+GPU memory lifetime, graph replay, actual numerical agreement, multi-stream
+concurrency, full integration tests, and MI250 throughput remain pending.
+The safer per-call allocation model may affect eager overhead and graph
+pool memory consumption; do not assume historical throughput is retained.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
    lint, CPU tests and upstream attention/GEMM/runner regression tests.
-2. Review persistent pad and split-K workspace caches: current historical
-   cache ownership is not proven across devices, concurrent streams or graph
-   captures. In particular the split-K cache lacks a device/stream key. Do not
-   enable these levers in production until ownership, replay, and concurrency
-   are qualified or corrected. The source modules are retained for porting,
-   not asserted to be safe.
+2. Source correction of the pad and split-K caches is complete, and targeted
+   CPU host-wrapper tests passed. Execute native multi-stream, independent
+   graph-replay and multi-device tests; measure graph memory and performance.
+   Do not enable these levers in production until qualification passes.
 3. Verify bias, dtype, noncontiguous layouts, mixed shapes, and architecture
    fallbacks; compare outputs and numerical tolerances against upstream.
 4. Test new split-KV scratch sizing, 16/256 segment A/B, 2D prefill and 3D
