@@ -1,5 +1,12 @@
 # C2O — CDNA 2 Optimized vLLM
 
+> **Experimental upstream integration candidate — not qualified for deployment.**
+> This branch uses upstream main `cd6fd0b56734ff613cbba68317ad663b8c0e6b64`
+> plus a reviewed source port of the historical C2O delta. The performance
+> results, original tag baseline, and build notes below describe the historical
+> v0.33.0 line, not the new candidate. See [C2O_INTEGRATION.md](C2O_INTEGRATION.md)
+> for scope, known risks, changed runtime guards, and required tests.
+
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 
