@@ -70,3 +70,9 @@ def test_filename_mismatch():
     item["filename"] = "b-1.0-py3-none-any.whl"
     with pytest.raises(ValueError, match="Filename identity mismatch"):
         check([item], ["a"])
+
+
+def test_root_marker_cannot_inherit_extras_from_package_named_root():
+    wheels = [wheel("root", extras=("gpu",))]
+    result = check(wheels, ["root[gpu]", "missing; extra == 'gpu'"])
+    assert set(result["packages"]) == {"root"}

@@ -48,7 +48,7 @@ def validate_closure(wheels, roots, environment, compatible_tags):
         if len(extras) != len(set(extras)):
             raise ValueError(f"Duplicate Provides-Extra: {name}")
         available[name] = (version, set(extras), [Requirement(r) for r in item["requires_dist"]])
-    queue = deque(("root", Requirement(root)) for root in roots)
+    queue = deque(("<root>", Requirement(root)) for root in roots)
     active = {}
     edges = set()
     while queue:
