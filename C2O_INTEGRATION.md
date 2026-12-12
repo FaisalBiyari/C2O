@@ -228,12 +228,30 @@ binary provenance, code-object coverage or numerical equivalence.
   relevant fp16/bf16 GEMM, offset-view fallback, and runner graph/DP behavior.
 - The historical TunableOp cache is fingerprint-locked to PyTorch 2.13/HIP
   715 and the recorded BLAS libraries. Do not use it as qualified tuning data
-  on this stack. The two historical launcher examples still assume the old
-  cache and contain unconditional force-MM and trust-remote-code settings;
-  they are not approved candidate deployment scripts. Review their CLI,
-  security, process ownership and cache selection before using them.
+  on this stack. The candidate launchers now disable the historical cache,
+  require local models and native preflight, and run in the foreground.
+  Their actual CLI/worker and runtime behavior remains unqualified.
 - Run full lint/build, end-to-end correctness and the TP8 MI250 throughput
   comparisons. Source-only fixes and CPU mocks do not close the GPU gate.
+
+## Supply-chain and launcher hardening — 2026-12-13
+
+- `82972ccc62d8a37fe6f33ff3da9ab73496965255`: candidate launch policy,
+  foreground process ownership, explicit tuning opt-in, loopback-only
+  listener, native preflight and eight local policy tests.
+- `85b36893f118f22215fef7ff03958aaaa182ffa3`: offline manifest/hash/metadata
+  verifier and 12 synthetic wheel tests.
+- `aba6dc960f1ac63b4416d978ea52574f088234b4`: independent push-only
+  standard-library regression workflow, remote run not observed.
+- Local unittest discovery: 20 passed, no accelerator required. Exact blob
+  identities matched before commits were applied. The prior 68 CPU tests
+  and nine GPU skips are previous-stage evidence, not rerun here.
+
+See [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) for exact source-input
+identities, advisory scope, dependency acquisition/closure gates, launcher
+instructions and Actions findings. Package acquisition was blocked by the
+local runtime's unavailable DNS/network access. No lockfile, native ABI
+qualification, comprehensive vulnerability scan or remote CI pass is claimed.
 
 ## Qualification gates (all pending unless separately evidenced)
 
@@ -253,7 +271,8 @@ binary provenance, code-object coverage or numerical equivalence.
 6. Validate the new server CLI and launcher flags, TunableOp fingerprint,
    collective/NCCL settings and both historical TP8 production profiles
    on MI250. Benchmarks in FORK.md are historical, not candidate results.
-7. Audit inherited Actions workflows before enabling them and verify account
+7. Inherited workflow source review and isolated C2O workflow are complete;
+   verify actual Actions settings and a real workflow run, plus account
    credentials, collaborator/deploy-key controls and owner-only rules.
 8. Promote only after qualification, by a normal fast-forward from c2o to
    the reviewed merge descendant. Do not publish new release tags yet.

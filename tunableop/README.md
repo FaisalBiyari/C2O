@@ -1,5 +1,11 @@
 # TunableOp algorithm cache
 
+> Historical v0.33.0 evidence only. The integration candidate disables this
+> cache and force-MM in its qualification launchers. The new PyTorch/ROCm
+> reference stack requires separate cache regeneration and correctness and
+> performance qualification. The instructions below describe historical use,
+> not approval to enable the cache on the integration branch.
+
 `C2O_FORCE_MM=1` routes the `M ≥ 2` GEMMs to hipBLASLt through PyTorch's
 **TunableOp**. To be a fast path rather than a slow one, it needs a *pre-tuned*
 algorithm cache — without one, hipBLASLt falls back to its default heuristic and

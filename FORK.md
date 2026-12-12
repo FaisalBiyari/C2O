@@ -41,8 +41,9 @@ upstream so the **"Sync fork"** feature works.
 | `dev/v0.0.3-decode-kernel` | Abandoned custom decode kernel (dead end, preserved) |
 
 Two supporting directories carry what a plain clone needs to reproduce the lab result:
-`examples/` (ready launch scripts, both production profiles) and `tunableop/`
-(the pre-tuned hipBLASLt algorithm cache — see its README for the hardware lock).
+`examples/` (candidate qualification launch scripts, preserving both historical
+TP8 profiles) and `tunableop/` (historical hipBLASLt algorithm cache, not loaded
+by the candidate launchers — see its README for the hardware lock).
 
 `main` intentionally carries **no C2O changes**: it exists so upstream can be synced into
 the fork without touching the C2O line. The historical base is the `v0.33.0` **release tag**
@@ -229,43 +230,31 @@ which value wins per key.
 
 ---
 
-## Build & run
+## Build & run — integration candidate
 
-The C2O delta is **pure Python**, so the cheap documented path works — it reuses the
-prebuilt ROCm libraries and installs the checkout in develop mode:
+The historical v0.33.0 build and Python overlay instructions remain in the
+historical branch and release tags. **Do not use those binaries for this
+candidate.** Follow [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) and the pinned
+upstream ROCm documentation to acquire and validate the reference dependency
+closure and native build. Python 3.14, ROCm 10.1.0, PyTorch
+2.14.0+rocm10.1.0, and the exact Triton build are the reference targets.
+No production-ready installer or qualified wheel is supplied on this branch.
 
-```bash
-git clone https://github.com/FaisalBiyari/C2O.git
-cd C2O && git checkout c2o          # or: git checkout c2o-v0.11.0
-# set up the ROCm environment per docs/getting_started/installation/gpu.rocm.inc.md, then:
-VLLM_USE_PRECOMPILED=1 python3 setup.py develop
-```
-
-Use a full source build (`uv pip install -e . --no-build-isolation`) only if you also change
-C++/HIP code — C2O does not. See the PYTHONPATH overlay below, which is what the lab uses.
-
-### Reproducing the lab configuration
-
-Two ready launchers, derived from the ones the lab actually runs (local paths removed,
-flags and ordering preserved):
+After the matched native environment and local model are prepared:
 
 ```bash
-export MODEL=/path/to/your/model
-./examples/serve-tp8-mtp2.sh        # TP8 + MTP:2, NCCL_PROTO=LL, max-num-seqs 1
-./examples/serve-tp8-nomtp-c3.sh    # TP8 + no MTP, NCCL_PROTO=Simple, max-num-seqs 3
+python tools/c2o_runtime_preflight.py --devices 8
+export MODEL=/path/to/local/model
+./examples/serve-tp8-mtp2.sh --check
+./examples/serve-tp8-nomtp-c3.sh --check
 ```
 
-Each starts with a **purity gate** that asserts `import vllm` really resolves to this
-checkout and that the C2O modules import — it fails loudly instead of silently serving
-stock vLLM. `tunableop/README.md` explains the algorithm cache, its hardware fingerprint
-lock, and how to generate your own for a different GPU or ROCm version.
-
-The lab instead runs these trees as a **PYTHONPATH overlay** on a stock wheel — cheaper
-than a full rebuild and good enough for A/B work:
-
-```bash
-mkdir overlay && ln -s "$PWD/vllm" overlay/vllm
-PYTHONPATH="$PWD/overlay" python -m vllm.entrypoints.openai.api_server ...
-```
-
-Because the delta is env-gated, set the variables above to engage the fast paths.
+The wrappers preserve the historical TP8 MTP2/C1 and no-MTP/C3 model geometry.
+They launch in the foreground, default to 16 split-KV segments with custom
+GEMM tuning disabled, require the native gate before serving, accept only
+loopback listeners and local model directories, and no longer load the
+historical TunableOp cache. Set C2O_EXPERIMENTAL_TUNING=1 explicitly for
+experimental hardware qualification; do not confuse it with a qualified
+production profile. Stop with the terminal or service manager. The --check
+option only validates launcher policy. See the supply-chain document for
+remaining limitations and secure remote access considerations.
