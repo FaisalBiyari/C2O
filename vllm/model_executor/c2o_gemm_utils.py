@@ -2,17 +2,14 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Operand and device guards shared by the C2O GEMM entry points."""
 
-from functools import lru_cache
-
 import torch
 
+from vllm.c2o_device import c2o_is_gfx90a
 
-@lru_cache(maxsize=32)
-def _is_gfx90a(device_index: int) -> bool:
-    # Cache only immutable device metadata, never GPU tensor storage.
-    props = torch.cuda.get_device_properties(device_index)
-    arch = getattr(props, "gcnArchName", "")
-    return isinstance(arch, str) and arch.split(":", 1)[0] == "gfx90a"
+
+def c2o_aligned(x: torch.Tensor, weight: torch.Tensor) -> bool:
+    """Native vector loads require 16-byte-aligned operand base addresses."""
+    return x.data_ptr() % 16 == 0 and weight.data_ptr() % 16 == 0
 
 
 def c2o_gemm_eligible(
@@ -39,11 +36,5 @@ def c2o_gemm_eligible(
     # The historical skinny and split-K kernels use int32 element offsets.
     if max(m * k, n * k, m * n) >= 2**31:
         return False
-    index = x.device.index
-    # Triton launches on the current device/stream. Decline rather than
-    # implicitly switching a caller's device or mixing GPU architectures.
-    return (
-        index is not None
-        and index == torch.cuda.current_device()
-        and _is_gfx90a(index)
-    )
+    # Contiguous offset views may still have unaligned base pointers.
+    return c2o_is_gfx90a(x.device, require_current=True) and c2o_aligned(x, weight)

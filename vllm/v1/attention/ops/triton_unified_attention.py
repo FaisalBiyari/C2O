@@ -13,7 +13,8 @@ from typing import Any
 import torch
 
 import vllm.envs as envs
-from vllm.c2o_config import c2o_int_option
+from vllm.c2o_config import c2o_attention_overrides
+from vllm.c2o_device import c2o_is_gfx90a
 from vllm.logger import init_logger
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
@@ -1433,57 +1434,43 @@ def unified_attention(
                 if config is not None:
                     TILE_SIZE_PREFILL, launch_num_warps, launch_num_stages = config
 
-    # C2O CDNA2 launch overrides run only after upstream chooses 2D/3D.
-    # In particular, short multi-token verification may now use the 3D
-    # path: do not apply prefill-only overrides to those launches.
-    c2o_gfx90a = False
-    if current_platform.is_rocm():
-        from vllm.platforms.rocm import on_gfx90a
-
-        c2o_gfx90a = on_gfx90a()
-    if (
-        c2o_gfx90a
-        and not is_batch_invariant
+    # C2O overrides run only after upstream chooses 2D/3D. Keep the
+    # multi-token verification path and non-CDNA2 launch policies intact.
+    c2o_eligible = (
+        not is_batch_invariant
         and kv_quant_mode == KVQuantMode.NONE
         and q.dtype == k.dtype == v.dtype
         and q.dtype in (torch.float16, torch.bfloat16)
+        and q.device == k.device == v.device == out.device
         and not use_td
         and use_causal
         and not use_per_seq_causal
         and not use_mm_prefix
         and not use_rswa
-    ):
-        if max_seqlen_q > 1 and not use_3d and not tuned_large_head:
-            block_m = c2o_int_option(
-                "C2O_PREFILL_BLOCKM", choices=(16, 32, 64, 128)
-            )
-            if block_m is not None:
-                if block_m < num_queries_per_kv:
-                    raise ValueError("C2O_PREFILL_BLOCKM must cover a KV head's queries")
-                BLOCK_M = block_m
-                BLOCK_Q = BLOCK_M // num_queries_per_kv
-                total_num_q_blocks = q.shape[0] // BLOCK_Q + num_seqs
-            tile = c2o_int_option("C2O_PREFILL_TILE", choices=(16, 32, 64, 128))
-            warps = c2o_int_option("C2O_PREFILL_WARPS", choices=(1, 2, 4, 8))
-            stages = c2o_int_option("C2O_PREFILL_STAGES", maximum=4)
-            if tile is not None:
-                TILE_SIZE_PREFILL = tile
-            if warps is not None:
-                launch_num_warps = warps
-            if stages is not None:
-                launch_num_stages = stages
-        elif max_seqlen_q <= 1:
-            tile = c2o_int_option("C2O_ATTN_TILE", choices=(16, 32, 64, 128))
-            warps = c2o_int_option("C2O_ATTN_WARPS", choices=(1, 2, 4, 8))
-            stages = c2o_int_option("C2O_ATTN_STAGES", maximum=4)
-            # Preserve historical semantics: the decode tile applies to
-            # split-KV; the 2D path retains its own tile.
-            if tile is not None and use_3d:
+        and c2o_is_gfx90a(q.device, require_current=True)
+    )
+    if c2o_eligible:
+        block_m, tile, warps, stages = c2o_attention_overrides(
+            eligible=True,
+            max_query_len=max_seqlen_q,
+            use_3d=use_3d,
+            tuned_large_head=tuned_large_head,
+            block_size=block_size,
+            queries_per_kv=num_queries_per_kv,
+        )
+        if block_m is not None:
+            BLOCK_M = block_m
+            BLOCK_Q = BLOCK_M // num_queries_per_kv
+            total_num_q_blocks = q.shape[0] // BLOCK_Q + num_seqs
+        if tile is not None:
+            if use_3d:
                 TILE_SIZE_DECODE = tile
-            if warps is not None:
-                launch_num_warps = warps
-            if stages is not None:
-                launch_num_stages = stages
+            else:
+                TILE_SIZE_PREFILL = tile
+        if warps is not None:
+            launch_num_warps = warps
+        if stages is not None:
+            launch_num_stages = stages
 
     # With a sliding window, splitting the whole sequence into segments leaves
     # most of them outside the window once seq_len exceeds it. For a plain

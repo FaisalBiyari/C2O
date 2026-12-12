@@ -9,7 +9,8 @@ import torch
 
 import vllm.envs as envs
 from vllm._aiter_ops import rocm_aiter_ops
-from vllm.c2o_config import c2o_segment_count
+from vllm.c2o_config import c2o_scratch_segments
+from vllm.c2o_device import c2o_is_gfx90a
 from vllm.config import CUDAGraphMode, VllmConfig
 from vllm.config.cache import CacheDType
 from vllm.logger import init_logger
@@ -154,6 +155,7 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
         # requests (K=3/5, 8 q / 1 KV head, 2k-128k context) 64 segments were
         # faster or within 6% at 2k, and 1.1-3.6x faster from 8k up.
         self.max_seqs_64_segments = 0
+        c2o_eligible = False
         if current_platform.is_cuda() and current_platform.is_device_capability(
             (12, 0)
         ):
@@ -161,20 +163,22 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
                 NUM_PAR_SOFTMAX_SEGMENTS * self.num_heads_kv
             )
         elif current_platform.is_rocm():
-            from vllm.platforms.rocm import get_cdna_version, on_gfx90a
+            from vllm.platforms.rocm import get_cdna_version
 
-            # CDNA2-only instance setting: keep the global upstream constant
-            # at 16 so the SM120/CDNA3 64/16 scratch ratio cannot become zero.
-            if (
-                on_gfx90a()
+            actual_gfx90a = c2o_is_gfx90a(device)
+            queries_per_kv = self.num_heads_q // self.num_heads_kv
+            c2o_eligible = (
+                actual_gfx90a
                 and kv_cache_spec.kv_quant_mode == KVQuantMode.NONE
                 and not envs.VLLM_BATCH_INVARIANT
-            ):
-                self.num_par_softmax_segments = c2o_segment_count(True)
+                and queries_per_kv > 0
+                and self.num_heads_q % self.num_heads_kv == 0
+                and not (queries_per_kv & (queries_per_kv - 1))
+            )
 
             # 64 segments stay faster until the 16-segment grid has about two
             # programs per CU (measured on MI325X, 304 CUs).
-            if get_cdna_version() == 3:
+            if not actual_gfx90a and get_cdna_version() == 3:
                 self.max_seqs_64_segments = (
                     2 * current_platform.num_compute_units() - 1
                 ) // (NUM_PAR_SOFTMAX_SEGMENTS * self.num_heads_kv)
@@ -196,6 +200,12 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
             self.seq_threshold_3D, vllm_config.scheduler_config.max_num_seqs
         )
         max_num_tokens_3d = max_num_seqs_3d * max_query_len_3d
+        if c2o_eligible:
+            # Keep the upstream global 16-segment constant and adaptive
+            # scratch ratio unchanged. Bound extra C2O FP32 scratch per builder.
+            self.num_par_softmax_segments = c2o_scratch_segments(
+                True, max_num_tokens_3d, self.num_heads_q, headdim_padded
+            )
         if self.max_seqs_64_segments > 0:
             self.num_par_softmax_segments = 64
             # build() reuses this scratch at 16 segments with proportionally more rows.

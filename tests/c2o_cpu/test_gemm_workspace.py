@@ -34,6 +34,13 @@ def modules(monkeypatch):
         monkeypatch.setenv(env, "1")
     monkeypatch.delenv("C2O_SHAPE_CENSUS", raising=False)
     monkeypatch.delenv("C2O_SMALLM_VERBOSE", raising=False)
+    device_spec = importlib.util.spec_from_file_location(
+        "vllm.c2o_device", ROOT.parent / "c2o_device.py"
+    )
+    assert device_spec is not None and device_spec.loader is not None
+    device_module = importlib.util.module_from_spec(device_spec)
+    monkeypatch.setitem(sys.modules, "vllm.c2o_device", device_module)
+    device_spec.loader.exec_module(device_module)
     loaded = {}
     for key in ("gemm_utils", "pad_gemm", "smm", "gemv", "skinny_gemm"):
         name = f"vllm.model_executor.c2o_{key}"
@@ -54,6 +61,10 @@ class Operand:
         self.device = torch.device(f"cuda:{device}")
         self.is_cuda = True
         self.contiguous = contiguous
+        self.pointer = 4096
+
+    def data_ptr(self):
+        return self.pointer
 
     def dim(self):
         return len(self.shape)
@@ -66,11 +77,11 @@ class Operand:
     "case",
     ["valid", "fp16", "bf16_only", "mixed_dtype", "fp32", "different_device",
      "wrong_current_device", "rdna", "missing_arch", "noncontiguous",
-     "wrong_k", "rank", "empty", "overflow", "not_rocm", "cpu"],
+     "wrong_k", "rank", "empty", "overflow", "not_rocm", "cpu", "unaligned"],
 )
 def test_operand_gate(modules, monkeypatch, case):
     monkeypatch.setattr(torch.version, "hip", "mock")
-    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
     arch = {0: "gfx90a:sramecc+:xnack-", 1: "gfx942"}
     monkeypatch.setattr(torch.cuda, "get_device_properties",
                         lambda index: SimpleNamespace(gcnArchName=arch[index]))
@@ -86,7 +97,7 @@ def test_operand_gate(modules, monkeypatch, case):
     elif case == "different_device":
         w.device = torch.device("cuda:1")
     elif case == "wrong_current_device":
-        monkeypatch.setattr(torch.cuda, "current_device", lambda: 1)
+        monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 1)
     elif case == "rdna":
         arch[0] = "gfx1030"
     elif case == "missing_arch":
@@ -102,6 +113,8 @@ def test_operand_gate(modules, monkeypatch, case):
     elif case == "overflow":
         x.shape = (3, 65536)
         w.shape = (65536, 65536)
+    elif case == "unaligned":
+        w.pointer += 2
     elif case == "not_rocm":
         monkeypatch.setattr(torch.version, "hip", None)
     elif case == "cpu":

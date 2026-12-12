@@ -491,18 +491,26 @@ def rocm_unquantized_gemm_impl(
         on_gfx1x,
         on_gfx9,
         on_gfx11,
-        on_gfx90a,
         on_gfx950,
         on_rdna4,
     )
 
-    # Check the actual operand device in addition to the process-wide
-    # architecture flag. Direct C2O helper calls enforce the same guard.
-    c2o_eligible = False
-    if on_gfx90a() and bias is None:
-        from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+    # Native CDNA2 vector loads require 16-byte alignment, including for
+    # contiguous offset views. Declining only the C2O path would still enter
+    # the upstream skinny kernel, so explicitly use generic GEMM instead.
+    from vllm.c2o_device import c2o_is_gfx90a
+    from vllm.model_executor.c2o_gemm_utils import c2o_aligned, c2o_gemm_eligible
 
-        c2o_eligible = c2o_gemm_eligible(x, weight)
+    actual_gfx90a = c2o_is_gfx90a(x.device, require_current=True)
+    if (
+        actual_gfx90a
+        and x.device == weight.device
+        and x.dtype in (torch.float16, torch.bfloat16)
+        and not c2o_aligned(x, weight)
+    ):
+        return torch.nn.functional.linear(x, weight, bias)
+
+    c2o_eligible = actual_gfx90a and bias is None and c2o_gemm_eligible(x, weight)
     if c2o_eligible:
         from vllm.model_executor.c2o_gemv import gemv_fast_path
 
