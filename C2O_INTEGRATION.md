@@ -44,6 +44,21 @@
   batches. The original runner file is absent upstream and is not resurrected.
 - Add CPU-only configuration regression tests.
 
+## Verified evidence — 2026-12-13
+
+- GitHub verified the merge's two exact parents and a delta of 20 files
+  against the pinned upstream head, with zero upstream commits missing.
+- All nine retained kernel/launcher/TunableOp blobs match their historical
+  Git blob IDs; the two launcher files retain executable mode.
+- Independently reconstructed the exact committed configuration module and
+  test file and verified both Git blob SHA-1 identities before executing
+  `python -m pytest -q tests/test_c2o_config.py`: **9 passed**. This is a
+  CPU-only configuration test, not a full upstream test run or native build.
+- Both protected branch and tag rulesets remain active, with the exact
+  owner as the sole bypass actor. All seven historical C2O tags are intact.
+- GPU qualification, full-tree lint/build and integration regression tests
+  have not been executed. This candidate is not promoted to `c2o`.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
