@@ -18,6 +18,8 @@ import torch
 import triton
 import triton.language as tl
 
+from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+
 _K = 5120  # hidden_size for Qwen3_5-27B (only model this tree targets)
 
 
@@ -54,13 +56,9 @@ _ENABLED = os.environ.get("C2O_GEMV", "0") == "1"
 def gemv_fast_path(x: torch.Tensor, weight: torch.Tensor):
     """(1, K) @ (N, K)^T -> (1, N) bf16. Returns None when ineligible
     (any guard fails) so the caller falls back to the stock GEMM."""
-    if not _ENABLED:
+    if not _ENABLED or not c2o_gemm_eligible(x, weight, bf16_only=True):
         return None
-    if x.dim() != 2 or x.shape[0] != 1:
-        return None
-    if x.dtype != torch.bfloat16 or weight.dtype != torch.bfloat16:
-        return None
-    if not x.is_contiguous() or not weight.is_contiguous():
+    if x.shape[0] != 1:
         return None
     n, k = weight.shape
     n_tile, block_k, warps = _CFGS.get(n, _DEFAULT)

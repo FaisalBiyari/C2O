@@ -25,6 +25,8 @@ import torch
 import triton
 import triton.language as tl
 
+from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+
 _BM = 16  # M padded to 16 for MFMA (M<=8 rows masked)
 
 
@@ -67,20 +69,12 @@ def skinny_gemm(x: torch.Tensor, weight: torch.Tensor):
     """(M, K) @ (N, K)^T -> (M, N) bf16, M in 2..8. None when ineligible
     (env off, M out of range, dtype/contiguity, or (N,K) not in the winning
     table) so the caller runs the wvSplitK row-pad path unchanged."""
-    if not _ENABLED:
-        return None
-    if x.dim() != 2 or weight.dim() != 2:
+    if not _ENABLED or not c2o_gemm_eligible(x, weight, bf16_only=True):
         return None
     m, k = x.shape
     if not (2 <= m <= 8):
         return None
-    if x.dtype != torch.bfloat16 or weight.dtype != torch.bfloat16:
-        return None
-    if not (x.is_contiguous() and weight.is_contiguous()):
-        return None
     n = weight.shape[0]
-    if weight.shape[1] != k:
-        return None
     cfg = _CFGS.get((n, k))
     if cfg is None:
         return None

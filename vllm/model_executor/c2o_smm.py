@@ -15,6 +15,8 @@ import torch
 import triton
 import triton.language as tl
 
+from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+
 ENABLED = os.environ.get("C2O_SMALLM_DISPATCH", "0") == "1"
 
 # Filled by the 11-21 graph-captured sweep (smm_kernel.py), cells where the
@@ -38,7 +40,6 @@ def has_entry(N, K, M):
     t = TRI_TABLE.get((N, K))
     return t is not None and t.get(M) is not None
 
-_WS_CACHE = {}
 _LOGSEEN = set()
 
 
@@ -61,7 +62,8 @@ def _smm_kernel(a_ptr, b_ptr, c_ptr, ws_ptr,
     n_iters = (K_PER + BLOCK_K - 1) // BLOCK_K
     for it in range(0, n_iters):
         offs_kg = k0 + it * BLOCK_K + tl.arange(0, BLOCK_K)
-        mk = offs_kg[None, :] < K
+        # A partial final tile must not read into the next split's range.
+        mk = (offs_kg[None, :] < K) & (offs_kg[None, :] < k0 + K_PER)
         a = tl.load(a_ptr + offs_m[:, None] * sam + offs_kg[None, :] * sak,
                     mask=mask_m & mk, other=0.0)
         b = tl.load(b_ptr + offs_n[:, None] * sbn + offs_kg[None, :] * sbk,
@@ -77,7 +79,7 @@ def _smm_kernel(a_ptr, b_ptr, c_ptr, ws_ptr,
 
 def smm_gemm(x, weight):
     """y = x @ weight^T for M<=4. Returns (M, N) bf16 (or None if not covered)."""
-    if not ENABLED:
+    if not ENABLED or not c2o_gemm_eligible(x, weight, bf16_only=True):
         return None
     M, K = x.shape
     N = weight.shape[0]
@@ -88,23 +90,22 @@ def smm_gemm(x, weight):
     if ent is None:
         return None
     bn, bk, s, st = ent
-    key = (N, K, M, bn, bk, s, st)
-    ws = _WS_CACHE.get(key)
-    out = torch.empty(M, N, device=x.device, dtype=torch.bfloat16)
     if s > 1:
-        if ws is None:
-            ws = torch.zeros(M, N, device=x.device, dtype=torch.float32)
-            _WS_CACHE[key] = ws
-        else:
-            ws.zero_()
+        # One allocation per invocation, no process-global scratch. In graph
+        # capture, torch.zeros records initialization for every replay and
+        # the allocator owns the address for that graph's lifetime.
+        ws = torch.zeros((M, N), device=x.device, dtype=torch.float32)
+        # c_ptr is unused in the compile-time split-K branch.
         _smm_kernel[(triton.cdiv(N, bn), s)](
-            x, weight, out, ws, M, N, K,
+            x, weight, ws, ws, M, N, K,
             x.stride(0), x.stride(1), weight.stride(0), weight.stride(1),
-            out.stride(0), out.stride(1),
+            ws.stride(0), ws.stride(1),
             BLOCK_M=16, BLOCK_N=bn, BLOCK_K=bk, KSPLITS=s,
             num_warps=4, num_stages=st)
-        out.copy_(ws.to(torch.bfloat16))
+        # Avoid the former extra BF16 allocation and device-to-device copy.
+        out = ws.to(torch.bfloat16)
     else:
+        out = torch.empty((M, N), device=x.device, dtype=torch.bfloat16)
         _smm_kernel[(triton.cdiv(N, bn), 1)](
             x, weight, out, x, M, N, K,
             x.stride(0), x.stride(1), weight.stride(0), weight.stride(1),

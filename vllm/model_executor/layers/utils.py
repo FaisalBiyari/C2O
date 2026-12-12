@@ -496,19 +496,13 @@ def rocm_unquantized_gemm_impl(
         on_rdna4,
     )
 
-    # C2O kernels were tuned on gfx90a. Do not bypass upstream for bias,
-    # mismatched dtype/device, non-contiguous or non-matrix operands.
-    c2o_eligible = (
-        on_gfx90a()
-        and bias is None
-        and x.dim() == weight.dim() == 2
-        and x.dtype == weight.dtype
-        and x.dtype in (torch.float16, torch.bfloat16)
-        and x.device == weight.device
-        and x.shape[1] == weight.shape[1]
-        and x.is_contiguous()
-        and weight.is_contiguous()
-    )
+    # Check the actual operand device in addition to the process-wide
+    # architecture flag. Direct C2O helper calls enforce the same guard.
+    c2o_eligible = False
+    if on_gfx90a() and bias is None:
+        from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+
+        c2o_eligible = c2o_gemm_eligible(x, weight)
     if c2o_eligible:
         from vllm.model_executor.c2o_gemv import gemv_fast_path
 
