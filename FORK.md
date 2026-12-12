@@ -9,6 +9,13 @@
 > integration candidate replaces the historical persistent GEMM caches with
 > invocation-owned allocator-managed storage; CPU wrapper checks pass, but
 > GPU graph replay, numerical correctness and performance remain unqualified.
+> The candidate also adds actual-device and alignment guards plus a
+> per-builder split-KV scratch budget (`C2O_ATTN_SCRATCH_MAX_MIB`, default
+> 128 MiB; the stock baseline is never reduced). Explicit tile overrides
+> must divide the KV-cache block size. The pinned reference stack is Python
+> 3.14 / PyTorch 2.14.0+rocm10.1.0 / ROCm 10.1.0; do not reuse the historical
+> binary environment or TunableOp cache as qualified artifacts. Run
+> `python tools/c2o_runtime_preflight.py --devices 8` before native testing.
 
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.

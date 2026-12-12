@@ -123,6 +123,118 @@ concurrency, full integration tests, and MI250 throughput remain pending.
 The safer per-call allocation model may affect eager overhead and graph
 pool memory consumption; do not assume historical throughput is retained.
 
+## Numerical configuration and native compatibility — 2026-12-13
+
+Source/policy commit: `a922439268e5a3acb2b8b336ef4d480af7e0e86f`.
+Native preflight commit: `a20cec175f2043593df8500497a1d4e264fee01c`.
+
+- Attention metadata now checks the actual target device rather than relying on
+  the process-global architecture flag. C2O segment tuning is limited to
+  unquantized, non-batch-invariant gfx90a attention with a positive power-of-two
+  query-head/KV-head ratio. The upstream global segment constant stays 16.
+- `C2O_ATTN_SCRATCH_MAX_MIB` defaults to 128, accepts 1..4096, and limits the
+  three FP32 split-KV buffers per metadata builder by halving the requested
+  segment count down to a minimum of 16. Bytes = rows * query_heads *
+  (padded_head_size + 2) * segments * 4. This is not a global GPU-memory
+  limit: multiple builders can allocate independently and the stock baseline
+  is not reduced even if it exceeds the budget. Memory and throughput still
+  need to be measured on the target configuration.
+- Prefill-only overrides are excluded from upstream multi-query 3D verification,
+  large-head tuned paths and incompatible query groups. Explicit tile sizes
+  must divide the KV-cache block size. Unsupported layouts keep upstream
+  behavior; invalid explicit options on supported paths fail with a diagnostic.
+  The stock tile defaults are not changed by this restriction.
+- All C2O device checks now share a bounded cache of immutable device metadata.
+  GEMM guards require 16-byte-aligned input and weight addresses, not merely
+  contiguous tensors. The pinned native skinny kernel uses vector loads;
+  offset views on the current gfx90a device with incompatible operand alignment
+  route to generic linear instead of re-entering the native skinny path.
+  This fallback also applies when C2O GEMM flags are disabled. Bias-bearing
+  C2O calls remain excluded.
+- The long-context eager hook checks the actual runner device.
+
+Offline qualification: the five changed helper/test blobs and the two new
+preflight/test blobs were matched against exact Git blob IDs after committing.
+The prior GEMM modules and prior tests also matched their recorded blob IDs.
+Local Python 3.13.5, PyTorch 2.10.0+cpu:
+
+```sh
+python -m pytest -q --noconftest tests/test_c2o_config.py tests/c2o_cpu tests/c2o_gpu
+# 68 passed, 9 skipped
+```
+
+This adds 31 CPU cases since the workspace stage: scratch arithmetic, phase and
+geometry validation, unaligned operand rejection, and preflight policy.
+The larger edited attention and runner modules were reviewed at source level;
+their complete import/build and runtime tests have not been executed.
+
+### Pinned native reference
+
+The exact upstream source's `docker/Dockerfile.rocm_base`, ROCm installation
+documentation and CMake configuration specify:
+
+| Component | Reference target |
+|---|---|
+| Python | 3.14 (reference ROCm image; project metadata allows 3.11–3.14) |
+| ROCm TheRock SDK | 10.1.0 |
+| PyTorch | 2.14.0+rocm10.1.0 |
+| torchvision | 0.29.2+rocm10.1.0 |
+| Triton | 3.8.0+git669b31ac.rocm10.1.0 |
+| Triton branch | 669b31ac |
+| AITER | v0.1.31.post1 (build targets gfx942/gfx950, not gfx90a) |
+| Native build architecture | gfx90a (included in upstream supported list) |
+
+The ROCm skinny GEMMs link into `_C_stable_libtorch` and register the
+`_rocm_C::wvSplitK` schema and CUDA/HIP dispatch implementation. The stable
+LibTorch C-shim target is PyTorch 2.11, but this is not a guarantee that all
+extensions or the Python runtime work with the old 2.13 stack: CMake's ROCm
+reference is PyTorch 2.14. Use a clean matched build, not a Python overlay on
+v0.33.0 binaries. For ROCm the pinned source docs use `python3 setup.py develop`
+and explicitly warn that `pip install .` is not the supported source path.
+If using precompiled artifacts instead, pin their exact upstream commit,
+variant and hashes; the presence of a matching wheel is not verified here.
+
+The reference installation also lists a specific Triton-kernels source pin
+(`3ef5021860f07f76820cce2e4c8e92d5e834bf39` in Dockerfile.rocm), which is distinct
+from the Triton compiler wheel revision. Do not conflate them. The upstream
+ROCm requirements pin tilelang 0.1.15 and apache-tvm-ffi 0.1.12; setuptools
+constraints intersect at >=78.1.1,<80.0.0. The common requirements explicitly
+defer the fix for GHSA-h35f-9h28-mq5c. Dependency closure acquisition, independent
+vulnerability screening and any version remediation remain open; do not
+unilaterally relax these constraints.
+
+A read-only environment gate is available:
+
+```sh
+python tools/c2o_runtime_preflight.py --devices 8
+```
+
+It requires the exact reference package metadata, homogeneous visible gfx90a
+devices, source/native module origins within this checkout, and the expected
+operator schema and registration. It does not install anything or execute a
+kernel. In the available CPU environment it correctly returned exit 1, with
+five package/Python mismatches. A positive native preflight result has not
+been obtained; registration is not evidence of actual kernel execution,
+binary provenance, code-object coverage or numerical equivalence.
+
+### Required before promotion
+
+- Acquire and verify the exact dependency closure and build artifacts; use a
+  separate qualification environment with `PYTORCH_ROCM_ARCH=gfx90a`.
+- Inspect native linkage and gfx90a code objects, run the preflight and native
+  numerical tests, then the existing upstream
+  `tests/v1/attention/test_triton_attn_metadata_builder.py` and
+  `tests/v1/attention/test_triton_attn_segments.py` regression tests. Verify
+  relevant fp16/bf16 GEMM, offset-view fallback, and runner graph/DP behavior.
+- The historical TunableOp cache is fingerprint-locked to PyTorch 2.13/HIP
+  715 and the recorded BLAS libraries. Do not use it as qualified tuning data
+  on this stack. The two historical launcher examples still assume the old
+  cache and contain unconditional force-MM and trust-remote-code settings;
+  they are not approved candidate deployment scripts. Review their CLI,
+  security, process ownership and cache selection before using them.
+- Run full lint/build, end-to-end correctness and the TP8 MI250 throughput
+  comparisons. Source-only fixes and CPU mocks do not close the GPU gate.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
