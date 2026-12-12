@@ -221,3 +221,119 @@ Do not weaken owner-only protections to achieve automation.
 
 The previous 68 CPU cases and nine GPU skips are prior-stage evidence, not
 rerun in this stage. All native and performance gates remain open.
+
+## 7. Extended dependency and archive qualification — 2026-12-13
+
+### New verification layers
+
+- `c1a2266c1e1a9a8cab419e3258c6fe9d2b88a3ae`: `tools/c2o_verify_records.py`
+  rechecks the approved outer SHA-256 on the opened regular-file descriptor
+  and streams every recorded ZIP member to verify its SHA-256/384/512 and
+  uncompressed size. It rejects missing/duplicate RECORD entries, path
+  aliases, symlinks, special/encrypted members, file/directory collisions,
+  weak digests and unsupported legacy signature members. No extraction.
+- `9149ef29791f2185a1de76d9b8c4c855a46d9860` and
+  `c0a15e77378be2647f762cf3b4ee5aa17eeb160c`:
+  `tools/c2o_verify_closure.py` additionally checks filename and WHEEL tags,
+  Requires-Python, version ranges, markers, recursively activated extras and
+  dependency reachability. Direct URL requirements and orphan wheels are
+  rejected. Explicitly review runtime/build root lists separately. Run with
+  reviewed packaging 25.0 or compatible qualified version, on actual Linux
+  x86_64 CPython 3.14, not the local Python 3.13 test host. The target's own
+  sys_tags determine compatibility. This tool validates a selected closure;
+  it does not resolve missing packages, verify publisher identity, or approve
+  an installation. Keep the manifest and wheelhouse in a private immutable
+  acquisition directory throughout verification; do not modify files between
+  verification passes.
+
+```sh
+python tools/c2o_verify_records.py /path/to/wheelhouse /path/to/approved-manifest.json
+python tools/c2o_verify_closure.py /path/to/wheelhouse /path/to/approved-manifest.json /path/to/approved-roots.json
+```
+
+The roots file is a JSON list of explicitly reviewed PEP 508 requirement
+strings, not an automatically approved export of the research inventory.
+Use separate wheelhouses/manifests for different build stages or candidate
+closures. The closure check admits explicitly selected prereleases when they
+satisfy the declared specifiers; any such selection still requires review.
+
+### Exact source inputs and candidate archives
+
+`qualification/c2o_reference_inputs.json` records the exact source blob
+identities and 61 common + 19 ROCm + 5 reference-stack requirement statements,
+nine pyproject build requirements, and separate Docker stage build inputs.
+These are requirement statements (including conditional alternatives and
+overlapping constraints), not counts of unique resolved packages. Fourteen
+native source references were resolved to full commit and tree identities
+through the GitHub commit API, including the Mamba and causal-conv1d source
+revisions; the latter default to gfx942/gfx950 in the pinned Docker stage,
+not a verified gfx90a build. Archive hashes, recursive submodule closure,
+signature verification and actual device support remain open.
+
+`qualification/c2o_observed_wheels.json` records four PyPI-published wheel
+SHA-256 values. PyPI reports publishing attestations for TileLang 0.1.15
+and TVM-FFI 0.1.12; no provenance was listed for the two setuptools research
+wheels. Their archive bytes and attestations were not independently obtained.
+The locally installed packaging 25.0 accepted the four selected filenames
+under synthetic standard CPython 3.14 manylinux x86_64 tags; it rejected the
+separate cp314t free-threaded FFI wheel. Tag acceptance is not native ROCm
+compatibility. See the recorded release page URLs for publisher observations.
+
+### FFI compatibility and setuptools remediation
+
+The TileLang 0.1.15 PyPI publishing commit
+[ a35f8dd ](https://github.com/tile-ai/tilelang/blob/a35f8ddf45eba16c21211ec8822d56ce5363036f/pyproject.toml)
+(pyproject blob da97822da2fd696ab916d301adc21304158d8dfe) declares
+apache-tvm-ffi>=0.1.11,<0.1.13 and activates torch-c-dlpack-ext only for
+Python <3.14. The pinned FFI 0.1.12 fits the constraint; 0.1.13.post3,
+0.1.14.post1, 0.1.15.post2 and 0.1.16 do not, as confirmed by local PEP 440
+specifier evaluation. Do not treat these newer FFI versions as drop-in
+replacements. Inspect actual wheel metadata and qualify the native FFI ABI
+and ROCm source build; upstream's own ROCm instructions note CUDA-specific
+DLPack wheel linkage pitfalls. The observed FFI publishing commit is
+[59da4c0](https://github.com/apache/tvm-ffi/blob/59da4c0b82af0d499dae34bd89ef010f64d3ff45/pyproject.toml)
+(pyproject blob 8048be22490c9a73a48d0d7d55467d01a2615e53).
+
+Both setuptools 83.0.0 and 84.1.0 source tag commit/tree identities were
+resolved and wheel SHA-256 values observed. Local specifier evaluation confirms
+neither satisfies the active common, ROCm, generic build or Docker base/dev
+ceilings. The NIXL build stage separately installs setuptools>=80.9.0 after
+inheriting the dev image. This is a stage transition, not a consistent single
+environment constraint. The pinned TileLang ROCm installation instructions
+also retain a <80 ceiling for base-image compatibility. Qualify the actual
+build paths separately before relaxing any ceiling. Advisory references:
+[GHSA-h35f-9h28-mq5c](https://github.com/advisories/GHSA-h35f-9h28-mq5c),
+[Debian CVE-2026-59890 tracker](https://security-tracker.debian.org/tracker/CVE-2026-59890),
+[GHSA-xmj3-9gf7-h52w](https://github.com/advisories/GHSA-xmj3-9gf7-h52w).
+The original macOS advisory page still reports no patched version in the
+retrieved snapshot, whereas the CVE tracker identifies 83.0.0 as fixed.
+The Windows advisory identifies 84.1.0 as fixed. Platform scope matters;
+neither constitutes a demonstrated Linux inference vulnerability. No patched
+wheel was installed or actual build-backend compatibility established.
+The current upstream Dockerfile also uses a mutable uv bootstrap script and
+unsafe-best-match index selection; do not use those as a qualified acquisition
+path. No active dependency constraints, upstream Dockerfiles or tuning
+profiles were changed during this stage.
+
+### Actual local evidence
+
+Local Python 3.13.5, packaging 25.0, pytest 9.0.2, CPU-only environment:
+
+- 15 new RECORD synthetic archive unittest cases passed.
+- 17 new closure synthetic metadata pytest cases passed, including the
+  extra-marker root sentinel regression.
+- Syntax compilation of the new tool/test files passed. The exact source
+  and test Git blob IDs were checked against the locally tested files
+  before applying the commits. One unreferenced candidate commit with an
+  extra blank line in the test file was not applied; the corrected commit
+  matches the tested blob.
+- The closure CLI correctly refused the local Python 3.13 interpreter.
+- Local package index/GitHub DNS remained unavailable. Public web metadata
+  retrieval is not a download or independent archive verification.
+- GitHub reported no runs for this branch when checked; CI remains
+  unverified. Prior-stage tests were not all rerun.
+
+All full dependency acquisition, native binary inspection, real
+ROCm/Python 3.14 closure and setuptools compatibility experiments,
+comprehensive vulnerability screening, SBOM, and GPU qualification
+remain outstanding.

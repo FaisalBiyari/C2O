@@ -253,6 +253,20 @@ instructions and Actions findings. Package acquisition was blocked by the
 local runtime's unavailable DNS/network access. No lockfile, native ABI
 qualification, comprehensive vulnerability scan or remote CI pass is claimed.
 
+## Extended archive/closure qualification — 2026-12-13
+
+Added strict wheel RECORD verification and target-specific dependency
+closure validation. Executed 15 new synthetic archive tests and 17
+synthetic metadata tests locally; matched committed code/test blobs to
+the tested files. Reconstructed direct reference inputs, resolved 14
+native source references and observed four published candidate wheel
+hashes. Verified that TileLang 0.1.15's source constraint excludes FFI
+>=0.1.13 and that patched setuptools research versions do not satisfy the
+active ceilings. No actual archive was acquired or patched build tested.
+See [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) section 7 and
+[reference inputs](qualification/c2o_reference_inputs.json) for evidence,
+limitations and remaining gates. Remote CI is still unverified.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,

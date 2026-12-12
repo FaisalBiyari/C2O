@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "status": "observed public release metadata only; not an approved wheelhouse manifest",
+  "observed_date": "2026-12-13",
+  "target": "standard (non-free-threaded) CPython 3.14 Linux x86_64; tag arithmetic only",
+  "wheels": [
+    {
+      "name": "tilelang",
+      "version": "0.1.15",
+      "filename": "tilelang-0.1.15-cp39-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl",
+      "published_sha256": "ca021a3450ad84b8fe7deb1b659c8d3d2e4b0855fdb59e2992a5349acf019881",
+      "source_page": "https://pypi.org/project/tilelang/0.1.15/",
+      "pypi_reports_publish_attestation": true,
+      "publishing_commit": "a35f8ddf45eba16c21211ec8822d56ce5363036f",
+      "archive_downloaded": false,
+      "archive_hash_independently_verified": false,
+      "attestation_independently_verified": false
+    },
+    {
+      "name": "apache-tvm-ffi",
+      "version": "0.1.12",
+      "filename": "apache_tvm_ffi-0.1.12-cp312-abi3-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl",
+      "published_sha256": "dc0acd7eeb0e451d5e3f686af3ba0b495fdbf97b5b54cf9a0f770cdafe0e691a",
+      "source_page": "https://pypi.org/project/apache-tvm-ffi/0.1.12/",
+      "pypi_reports_publish_attestation": true,
+      "publishing_commit": "59da4c0b82af0d499dae34bd89ef010f64d3ff45",
+      "archive_downloaded": false,
+      "archive_hash_independently_verified": false,
+      "attestation_independently_verified": false
+    },
+    {
+      "name": "setuptools",
+      "version": "83.0.0",
+      "filename": "setuptools-83.0.0-py3-none-any.whl",
+      "published_sha256": "29b23c360f22f414dc7336bb39178cc7bcbf6021ed2733cde173f09dba19abb3",
+      "source_page": "https://pypi.org/project/setuptools/83.0.0/",
+      "pypi_reports_publish_attestation": false,
+      "scope": "remediation research only",
+      "archive_downloaded": false,
+      "archive_hash_independently_verified": false,
+      "attestation_independently_verified": false
+    },
+    {
+      "name": "setuptools",
+      "version": "84.1.0",
+      "filename": "setuptools-84.1.0-py3-none-any.whl",
+      "published_sha256": "5231689c6ac8156cd155cfb98c3fd6fb252c3e7e9bd3d78b64d3c55f132624c9",
+      "source_page": "https://pypi.org/project/setuptools/84.1.0/",
+      "pypi_reports_publish_attestation": false,
+      "scope": "remediation research only",
+      "archive_downloaded": false,
+      "archive_hash_independently_verified": false,
+      "attestation_independently_verified": false
+    }
+  ]
+}
