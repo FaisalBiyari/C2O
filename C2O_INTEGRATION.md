@@ -498,6 +498,84 @@ and upstream attention suite. Test INT4/FP8, non-power-of-two GQA,
 batch-invariant and graph paths explicitly; extend long-context
 coverage to the historical 240K target.
 
+## Reduction-counting GEMM and QuickReduce IPC safety — 2026-12-13
+
+- `f5949f6d8231f4ffecdf64f01fecaf926dd5fb6e`: validate gfx950
+  wvSplitKrc geometry, dtype, device, bias, aligned logical strides,
+  rounded activation extent, CU count, grid and workspace sizes.
+  Preserve the conservative CU/shard selection policy, launch the
+  useful workgroups, clamp padded activation reads to the last
+  logical activation row, and place the workgroup readback barrier
+  outside the conditional on output-tile validity. Replace stream-keyed
+  persistent scratch slots with invocation-owned zeroed partial and
+  counter buffers, including graph allocations. The old warmup hook is
+  retained as a no-op. Python selection and existing tests were updated.
+  The new geometry and ownership paths target gfx950, not gfx90a.
+- `0874714af807612a76759e2a87529013c5abeacd`: separate QuickReduce's
+  maximum message byte count from its per-phase IPC allocation stride.
+  Bound the two phases by physical workgroup slots and full-precision
+  tile bytes, not by the full message capacity. The 2 GiB default message
+  limit is unchanged; at 1216 physical workgroups of 32768 bytes the
+  two data phases total at most 76 MiB (excluding flags and pointer
+  tables), compared with the former default 4 GiB data allocation.
+  Round small capacities to whole tiles, bound codec transmissions,
+  validate ranks, codecs, alignment, disjoint native buffers, device
+  and exact CPU IPC handle metadata. Track ownership and partial
+  initialization; close imported handles using the host pointer list,
+  on the owning device, and restore the caller's device. This is a
+  calculated allocation bound, not measured GPU memory or throughput.
+- `a5883318b0a2aecf52402fdd6969af37479a79ab` and
+  `ddd15894f819fe189298c97f909c9e2ee98ea6a7`: bind Python
+  QuickReduce initialization to the requested device, check capability
+  and configuration agreement among participating ranks before opening
+  IPC, exchange allocation/export/open outcomes, and close partially
+  initialized objects even when disabled. Enforce byte capacity,
+  matching dtype/shape/device, contiguous aligned layout and disjoint
+  output in direct calls; conservatively reject formerly weak-contiguous
+  layouts. No per-collective consensus or synchronization was added.
+  Existing QuickReduce architecture eligibility is retained; this does
+  not enable or qualify QuickReduce on MI250.
+- `f206d3537b51fe4e89fc940ef9619dcff4fa3189`: compare actual
+  Python reduction-counting geometry selection against the C++ helper,
+  and exercise the extracted QuickReduce host lifecycle using mocked
+  HIP allocation, IPC and device operations, including fault injection.
+
+### Offline evidence and limits
+
+33 new targeted host/CPU test cases passed: 29 QuickReduce Python
+policy cases using CPU tensors and mocked distributed/IPC operations,
+one UBSan reduction-counting geometry case, one UBSan QuickReduce
+allocation/byte-contract case, one Python/C++ dense geometry parity
+case (14,256 combinations), and one UBSan fault-injected host lifecycle
+case. The additional reduction-counting structural unittest could not
+be executed locally against the full source tree; its source predicates
+were checked directly against the exact committed remote sources.
+The tested helper and test blobs were matched before advancing the
+branch; extracted Python and native host source fingerprints were
+also matched. These are scoped tests, not a complete vLLM import,
+HIP translation-unit compilation or multi-process collective run.
+No GPU numerical, memory or latency measurements were obtained.
+
+The new allocation scheme requires all communicator participants to
+use compatible binaries, capacities, codecs and collective order.
+Startup agreement assumes every rank enters the constructor on the
+same group. Rank-local runtime fallback, concurrent independent graph
+replays, flag wrap, FlyDSL internal failures, stale native handles and
+actual HIP cleanup failures remain unqualified. The caller must quiesce
+all ranks and retire graphs before destroying a communicator; local
+device synchronization alone cannot establish remote quiescence.
+Validate the exact candidate native build, actual IPC failure behavior,
+repeated communicators with different capacities, device restoration,
+TP2/4/8, all supported codecs, small/large and boundary messages,
+graph replay and multi-stream behavior with the upstream distributed
+suite on isolated qualified hardware. Test rank mismatches and failure
+paths with a watchdog. For gfx950, qualify fragmented output tiles,
+padded activations, large K, independent graph allocations and
+multi-stream execution; measure allocation/zeroing overhead versus
+the old pool. The remaining quantized wvSplitK and SWMMAC native paths,
+MI250 collective qualification and non-power-of-two GQA still need
+separate review. Do not promote or reuse upstream native artifacts.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,

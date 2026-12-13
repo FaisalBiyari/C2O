@@ -548,3 +548,19 @@ The offline workflow now tracks the affected attention source files and
 syntax-checks them; remote CI is still unverified. Previous acquisition,
 native binary provenance, advisory scan, complete SBOM and reproducible
 build gates remain open; this stage did not reacquire dependency archives.
+
+## 12. Reduction-counting GEMM and QuickReduce — 2026-12-13
+
+See the integration record for five source/test commits and the scoped
+33 new host/CPU passes. The changed native sources include the gfx950
+reduction-counting launcher, shared skinny-GEMM kernel and contract,
+and QuickReduce's host lifecycle, IPC layout, codec checks and direct
+operator entry points. Native translation units and distributed GPU
+operations have not run. The source-derived QuickReduce data allocation
+bound (76 MiB at the default maximum message capacity) is not a measured
+GPU result; all ranks must use the matched candidate build and compatible
+configuration. The exact source-to-binary identity, ABI, code objects,
+actual IPC and graph behavior, and performance remain qualification gates.
+The offline workflow tracks the affected sources and test files; remote
+CI execution is not established. The prior dependency, provenance,
+complete SBOM, reproducible build and advisory-screening gates remain open.
