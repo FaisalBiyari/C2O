@@ -564,3 +564,21 @@ actual IPC and graph behavior, and performance remain qualification gates.
 The offline workflow tracks the affected sources and test files; remote
 CI execution is not established. The prior dependency, provenance,
 complete SBOM, reproducible build and advisory-screening gates remain open.
+
+## 13. Quantized skinny GEMM and SWMMAC — 2026-12-13
+
+Four new code/test commits are identified in the integration record's
+quantized GEMM section. The local evidence is 19 targeted host/CPU
+passes and 16 deferred GPU cases (collected and skipped). The exact
+candidate native build must include the quantized launch contract,
+INT4/INT8/FP8 launchers and corrected INT4/FP8 kernel sources, in
+addition to the earlier native changes. Native operator registration,
+architecture code objects, GPU numerical behavior and performance
+are not established by standalone C++ geometry or mocked Python
+eligibility tests. The new quantized native cases require supported
+CDNA3/4 or RDNA devices, not just the reference gfx90a MI250. The
+isolated offline CI now tracks the added header and dispatcher sources
+and checks their Python syntax; remote execution remains unverified.
+Actual wheelhouse acquisition, patched build-dependency testing,
+native ABI and source-to-binary provenance, complete SBOM and
+advisory-screening gates remain open.

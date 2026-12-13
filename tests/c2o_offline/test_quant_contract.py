@@ -59,6 +59,15 @@ int main() {
   assert(!fp8_arch("gfx90a"));
   assert(!fp8_arch("gfx1250"));
   assert(!fp8_arch("gfx9420"));
+  for (const auto arch : {"gfx1100", "gfx1101", "gfx1102", "gfx1103",
+                          "gfx1150", "gfx1151", "gfx1152", "gfx1153",
+                          "gfx1170", "gfx1171", "gfx1200", "gfx1201"}) {
+    assert(rdna_arch(arch));
+  }
+  assert(rdna_arch("gfx1151:xnack-"));
+  assert(!rdna_arch("gfx1250"));
+  assert(!rdna_arch("gfx90a"));
+  assert(!rdna_arch("gfx11510"));
   assert(swmmac_arch("gfx1201:xnack-"));
   assert(!swmmac_arch("gfx12010"));
   assert(!swmmac_arch("gfx950"));

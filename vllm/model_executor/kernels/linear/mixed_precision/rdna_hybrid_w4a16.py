@@ -19,11 +19,11 @@ transposes tiles in-register). No dual weight storage unless
 from contextlib import AbstractContextManager, nullcontext
 
 import torch
-from vllm.model_executor.c2o_quant_utils import packed_native_eligible
 
 from vllm import _custom_ops as ops
 from vllm.config import get_current_vllm_config
 from vllm.logger import init_logger
+from vllm.model_executor.c2o_quant_utils import packed_native_eligible
 from vllm.model_executor.layers.linear import UnquantizedLinearMethod
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     unpack_quantized_values_into_int32,

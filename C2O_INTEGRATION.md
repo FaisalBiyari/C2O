@@ -576,6 +576,84 @@ the old pool. The remaining quantized wvSplitK and SWMMAC native paths,
 MI250 collective qualification and non-power-of-two GQA still need
 separate review. Do not promote or reuse upstream native artifacts.
 
+## Quantized skinny GEMM and SWMMAC contracts — 2026-12-13
+
+- `3d06bfcdf126f7e78d12912cfa9da652c0561e26`: add a standalone
+  overflow-safe geometry/address contract for quantized skinny GEMM.
+  Validate FP8 wvSplitKQ's guarded device and exact supported architecture
+  before choosing the FP8 encoding, positive dimensions, strides, aligned
+  vector loads, launch dimensions, dense output, scalar FP32 scales,
+  bias broadcasting and disjoint caller-supplied output byte ranges.
+  Preserve supported padded activation/weight rows. Both FP8 LDS
+  staging loops stop at the last logical activation element instead of
+  assuming padding exists after the final row. SWMMAC validates int64
+  dimensions and bias shape before narrowing, geometry and alignment,
+  and actual gfx1200/1201 wave32 properties. Existing tile choices remain.
+- `7240f459abdfb227a1515874b2528ff0eb3fab08`: validate INT4/INT8
+  ranks before native API dispatch, guard the operand device before
+  architecture checks, validate positive CU/grid and indexing bounds,
+  packed integer row widths/strides, scale and zero-point metadata,
+  activation and weight alignment and bias broadcasting. Remove
+  first-device static INT4 predicates. Fix the INT4 broadcast bias row
+  stride (Bx rather than M) in both kernels. In the medium INT4 kernel,
+  keep monotonic output tile indices, clamp final weight/scale/zero-point
+  row reads and mask stores, including M smaller than the selected tile.
+  These changes do not alter the existing tuned tile-selection tables.
+- `475524bc5ab629e2f7eae5691405e5b0594edc0b`: add common Python
+  quantized eligibility and actual-device CU selection, and wire it into
+  FP8 scaled MM, RDNA hybrid W4A16, W8A16 and SWMMAC dispatch. Retain the
+  existing fallback backends and tuning thresholds for inputs outside
+  the new native contract; fallback support still depends on the
+  actual backend and input. Use exact RDNA architectures present in
+  the skinny GEMM CMake target list, excluding gfx1250. No new native
+  architecture support is enabled. INT4/INT8 and SWMMAC remain distinct
+  from the gfx90a-specific C2O optimization paths. The existing
+  CPU-only INT8 shape-dispatch test mocks the new native eligibility
+  so it continues to isolate shape routing.
+- `cb403b3c60206135e14fd032041e56fd06aa1679`: add 16 deferred
+  architecture-specific GPU cases: six INT4 tiny/fragmented output
+  and per-row bias numerical cases, two INT8 padded-weight and invalid
+  grid cases, two FP8 padded logical-storage cases, four malformed
+  FP8 direct output/input cases and two SWMMAC numerical/invalid-bias
+  cases. The FP8 output alias test checks the native operator directly.
+
+### Scoped local evidence and limitations
+
+19 targeted host/CPU tests passed: one standalone C++17 contract test
+compiled with warnings-as-errors and undefined-behavior sanitization,
+three CPU INT4 tail/bias indexing-model tests and 15 Python eligibility
+tests with simulated accelerator properties and tensor metadata. The
+four offline cases were rerun against the final native contract header,
+including explicit RDNA allowlist checks. The helper and test Git blob
+identities were matched against the tested local files. Python syntax
+compilation passed for the locally reconstructed new helper/test files.
+The new GPU test file collected successfully: 16 skipped on the CPU-only
+host. No full vLLM import, upstream suite, HIP translation unit,
+Triton compilation, GPU operator execution or performance measurement
+was completed here.
+
+The native geometry limits are deliberately conservative. Some direct
+calls that were previously accepted without validation (including empty
+optional bias tensors, unsupported architectures, unusual strides and
+oversized grids) now fail explicitly or take the existing Python fallback.
+Host eligibility checks, additional address metadata inspection and
+fallback selection can affect latency. The new native and Python
+contracts must be qualified against the exact candidate binary and actual
+hardware. Run the deferred tests and upstream FP8/RDNA quantization
+and skinny GEMM suites on each supported architecture, with allocator
+bounds checks where available, plus random-input numerical tolerances,
+graph replay and performance. The new 16 cases require CDNA3/4 or
+supported RDNA hardware rather than MI250 alone; do not infer their
+qualification from a successful gfx90a build. The previous 33
+reduction-counting/QuickReduce host passes and earlier cumulative
+evidence were not rerun in this stage.
+
+Further independent review is still required for non-power-of-two GQA,
+graph scratch/collective ownership, exact native artifact identity,
+remaining upstream build/ABI and dependency-closure gates, and
+static performance opportunities. The candidate must not be promoted
+based on these scoped host tests.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,

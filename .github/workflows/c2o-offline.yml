@@ -15,6 +15,10 @@ on:
       - "vllm/c2o_*.py"
       - "vllm/model_executor/c2o_*.py"
       - "vllm/model_executor/layers/utils.py"
+      - "vllm/model_executor/kernels/linear/fp8/rocm.py"
+      - "vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py"
+      - "vllm/model_executor/kernels/linear/mixed_precision/rdna_w8a16.py"
+      - "tests/kernels/quantization/test_rdna_w8a16.py"
       - "vllm/v1/worker/gpu/model_runner.py"
       - "vllm/v1/attention/backends/triton_attn*.py"
       - "vllm/v1/attention/ops/triton_attention_helpers.py"
@@ -22,7 +26,7 @@ on:
       - "vllm/v1/attention/ops/int4_per_token_head.py"
       - "csrc/rocm/skinny_gemms*.cu"
       - "csrc/rocm/skinny_gemms*.cuh"
-      - "csrc/rocm/skinny_gemms_contract.h"
+      - "csrc/rocm/skinny_gemms*.h"
       - "csrc/rocm/quickreduce/**"
       - "vllm/distributed/device_communicators/quick_all_reduce.py"
       - "tests/kernels/quantization/test_rocm_skinny_gemms.py"
@@ -56,4 +60,4 @@ jobs:
         run: |
           bash -n examples/serve-tp8-mtp2.sh
           bash -n examples/serve-tp8-nomtp-c3.sh
-          python3 -m compileall -q tools/c2o_*.py tests/c2o_offline tests/c2o_cpu tests/c2o_gpu tests/test_c2o_config.py vllm/c2o_*.py vllm/model_executor/c2o_*.py vllm/model_executor/layers/utils.py vllm/v1/worker/gpu/model_runner.py vllm/v1/attention/backends/triton_attn*.py vllm/v1/attention/ops/triton_attention_helpers.py vllm/v1/attention/ops/triton_unified_attention*.py vllm/v1/attention/ops/int4_per_token_head.py vllm/distributed/device_communicators/quick_all_reduce.py tests/kernels/quantization/test_rocm_skinny_gemms.py tests/distributed/test_rocm_quick_reduce.py
+          python3 -m compileall -q tools/c2o_*.py tests/c2o_offline tests/c2o_cpu tests/c2o_gpu tests/test_c2o_config.py vllm/c2o_*.py vllm/model_executor/c2o_*.py vllm/model_executor/layers/utils.py vllm/v1/worker/gpu/model_runner.py vllm/v1/attention/backends/triton_attn*.py vllm/v1/attention/ops/triton_attention_helpers.py vllm/v1/attention/ops/triton_unified_attention*.py vllm/v1/attention/ops/int4_per_token_head.py vllm/distributed/device_communicators/quick_all_reduce.py tests/kernels/quantization/test_rocm_skinny_gemms.py tests/distributed/test_rocm_quick_reduce.py vllm/model_executor/kernels/linear/fp8/rocm.py vllm/model_executor/kernels/linear/mixed_precision/rdna_hybrid_w4a16.py vllm/model_executor/kernels/linear/mixed_precision/rdna_w8a16.py tests/kernels/quantization/test_rdna_w8a16.py
