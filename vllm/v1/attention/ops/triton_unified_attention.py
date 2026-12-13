@@ -13,6 +13,7 @@ from typing import Any
 import torch
 
 import vllm.envs as envs
+from vllm.c2o_attention import split_k_scratch_compatible
 from vllm.c2o_config import c2o_attention_overrides
 from vllm.c2o_device import c2o_is_gfx90a
 from vllm.logger import init_logger
@@ -1317,8 +1318,18 @@ def unified_attention(
         or num_seqs * triton.cdiv(max_seqlen_q, BLOCK_Q) > seq_threshold_3D
         or is_batch_invariant
     )
-    if use_3d and softmax_segm_max.shape[0] < q.shape[0]:
-        logger.debug_once("Split-K scratch rows < query tokens; using 2D.")
+    if use_3d and not split_k_scratch_compatible(
+        q,
+        k,
+        v,
+        out,
+        softmax_segm_output,
+        softmax_segm_max,
+        softmax_segm_expsum,
+        num_par_softmax_segments,
+        head_size_padded,
+    ):
+        logger.debug_once("Incompatible split-K scratch layout; using 2D.")
         use_3d = False
 
     # RDNA launch tuning, after vLLM's 2D/3D choice (it keeps vLLM's split-KV
