@@ -410,6 +410,94 @@ testing, including existing benchmark callers. Do not characterize the
 whole native ABI as hardened or measured. A fresh native build of the
 exact candidate remains mandatory.
 
+## Attention scratch, page-table and split-K reduction safety — 2026-12-13
+
+- `c0376bdcf81af9c656810217c82d16ff4e8b2082`: validate the three
+  packed FP32 split-K scratch buffers before core unified attention
+  selects the 3D launch. Require matching query rows/head/segment
+  geometry, value-head padding, device, dtype and contiguous layout.
+  Bound the segment/padded-head reduction extent and int32 inner
+  offsets. Reject overlapping writable scratch byte ranges and
+  conservatively reject scratch sharing any live Q/K/V/output storage.
+  Incompatible scratch selects 2D without using the scratch. This is
+  not a general validation of all query, KV-cache or metadata tensors.
+- `814b31338df41b97c05ca9723bac49ea4c036b90`: use a shared masked
+  physical-page lookup for core, DiffKV and INT4 attention. The prior
+  vector lookup was unmasked even when KV loads were masked; a tile
+  wider than the final valid page could read a page-table entry beyond
+  the live sequence. Shared split layout widens sequence arithmetic
+  and defines zero active segments with nonzero divisor for empty
+  sequences. DiffKV/INT4 producers now use that same layout with the
+  whole-sequence split, matching their reducers. Core and DiffKV
+  reducers share the stable scalar weighting and safe denominator;
+  load partial outputs only for valid segments rather than multiplying
+  potentially unwritten or nonfinite empty partials by zero. The
+  helper retains NaN sums for otherwise active segments; this does
+  not establish NaN propagation in every producer or compiled kernel.
+  DiffKV also rejects graph-padding query indices before scratch
+  access. INT4 uses the core reducer.
+- `b2428810da95c034297e5f2b8e0e6ad3adb9158b`: apply the packed scratch
+  check to DiffKV and INT4. Size DiffKV partial-output allocation
+  and C2O per-builder scratch budget by the padded V head dimension
+  instead of allocating by Q/K head size then replacing the allocation.
+  Normalize string devices; resolve indexless CUDA devices to the
+  current accelerator. Keep the existing builder segment choices,
+  tuning tables and stock minimum segment count.
+- `46a9b593497029a90108fa568269c6994e204e6f`: add 12 deferred gfx90a
+  tests with real-kernel launch recording. Eight FP16/BF16 cases
+  compare 16 segments, 256 segments and 2D against a CPU reference
+  (17 to 32769 KV tokens, single-query and multi-token verify,
+  full/sliding window); two malformed scratch cases require 2D
+  fallback without writes to scratch; two DiffKV cases cover smaller
+  and larger V heads.
+
+### Ownership and evidence
+
+Upstream gpu/attn_utils.py creates metadata builders per microbatch;
+the shared backend workspace hook is described as serially consumed
+on the compute stream. Triton split-K scratch is allocated on each
+builder, not acquired from that shared hook. Retain persistent
+builder-owned scratch rather than introducing per-invocation GPU
+allocations. This does not establish that arbitrary concurrent
+external calls with the same scratch are safe. Test distinct buffers
+on concurrent streams, independent graph captures/replays and actual
+draft/target and microbatch coordination on the qualified runtime.
+
+Executed the new targeted suite locally with Python 3.13.5,
+PyTorch 2.10.0+cpu and pytest 9.0.2:
+47 passed, 12 skipped. Of the passes, 27 use real CPU tensors for
+scratch shape/storage contracts, 17 execute the exact extracted
+Triton helper bodies with CPU tensor/masked-load test doubles, and
+three check device normalization with mocked accelerator properties.
+The helper/test blob identities and the 3000-byte helper source
+excerpt fingerprint (4954b8327380f94f, FNV-1a-64) were matched before
+committing. Python compileall passed on the locally reconstructed
+helper/test files. Remote source checks confirmed the three launchers
+use the scratch and masked page helpers, both reducers use valid
+segment masks, the three producer paths use the shared layout, and
+DiffKV no longer reallocates its partial output in a subclass
+constructor. The full vLLM modules and upstream test suite were not
+imported/executed locally; no Triton lowering, HIP build, GPU
+numerical result or benchmark was obtained. All 12 new GPU cases
+were collected and skipped.
+
+The scratch guard adds per-launch host metadata/storage checks and
+conservative alias rejection. No synchronization or GPU allocation
+is introduced by the check; host latency, compile/fake-tensor
+compatibility and the effect of fallback must be measured. The
+widened segment layout may also affect generated GPU code; qualify
+the actual pinned Triton compiler. The C2O scratch limit remains
+per-builder and does not reduce the baseline; it is not a global
+memory limit. Do not claim that malformed block-table contents,
+invalid query metadata, every auxiliary tensor alias, non-power-of-two
+GQA grouping, quantized-cache paths or arbitrary concurrent use have
+been exhaustively validated. Actual graph and numerical qualification
+remain required. The 12 new GPU cases are deferred and must be run
+with the exact candidate build, alongside the earlier GPU cases
+and upstream attention suite. Test INT4/FP8, non-power-of-two GQA,
+batch-invariant and graph paths explicitly; extend long-context
+coverage to the historical 240K target.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
@@ -422,9 +510,11 @@ exact candidate remains mandatory.
    fallbacks and the direct operator contracts; execute the new direct
    native test suite with an isolated watchdog for the fragmented
    large-K case. Compare numerics and performance against upstream.
-4. Test new split-KV scratch sizing, 16/256 segment A/B, 2D prefill and 3D
-   speculative verification, batch-invariant and quantized-KV fallback,
-   long-context graph/eager selection and DP synchronization.
+4. Run the new 12-case gfx90a attention qualification suite and the
+   upstream attention tests, verify 16/256 segment A/B, 2D prefill and
+   3D speculative verification, partial page and sliding-window
+   boundaries, batch-invariant/quantized-KV paths, scratch reuse and
+   graph replay, long-context graph/eager selection and DP synchronization.
 5. Build the exact corrected candidate against the pinned reference
    ROCm/PyTorch/Triton/native extension ABI. Do not reuse v0.33.0 or
    unmodified upstream native binaries; the candidate has C++ changes.

@@ -530,3 +530,21 @@ The isolated offline CI path filters include the new native header and
 GPU test sources for syntax checks; actual remote runs remain unverified.
 All dependency acquisition, build provenance, vulnerability/SBOM and
 native runtime/performance gates previously listed remain open.
+
+## 11. Attention scratch and split-K safety — 2026-12-13
+
+The integration record's attention section identifies four new code/test
+commits and their scoped local evidence: 47 passes and 12 GPU skips.
+The corrected source includes all three Triton unified-attention producer
+paths and both reduction paths, plus actual V-dimension DiffKV scratch
+allocation and metadata/device checks. Compile the exact candidate's
+Triton source with the pinned stack; do not infer runtime compatibility
+from CPU tensor arithmetic or extracted-helper execution. Capture
+compiler identity, generated code objects and launch selection for the
+16/256/2D comparison, and qualify graph replay, concurrent scratch
+ownership, quantized paths and long-context performance. Host metadata
+check overhead and conservative fallback behavior remain unmeasured.
+The offline workflow now tracks the affected attention source files and
+syntax-checks them; remote CI is still unverified. Previous acquisition,
+native binary provenance, advisory scan, complete SBOM and reproducible
+build gates remain open; this stage did not reacquire dependency archives.
