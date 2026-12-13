@@ -606,9 +606,13 @@ def rocm_unquantized_gemm_impl(
     )
 
     if use_skinny_n5to8:
+        from vllm.model_executor.c2o_quant_utils import swmmac_native_eligible
+
         x_view = x.reshape(-1, x.size(-1)).contiguous()
-        out = ops.swmmac_gemm(x_view, weight, m, cu_count, bias)
-        return out.reshape(*x.shape[:-1], out.shape[-1])
+        if swmmac_native_eligible(x_view, weight, bias, cu_count):
+            out = ops.swmmac_gemm(x_view, weight, m, cu_count, bias)
+            return out.reshape(*x.shape[:-1], out.shape[-1])
+        return torch.nn.functional.linear(x, weight, bias)
 
     skinny_gemm_enabled = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM

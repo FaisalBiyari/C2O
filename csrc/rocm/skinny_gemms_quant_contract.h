@@ -50,6 +50,14 @@ inline bool fp8_arch(std::string_view arch) {
          arch == "gfx1171" || arch == "gfx1200" || arch == "gfx1201";
 }
 
+inline bool rdna_arch(std::string_view arch) {
+  arch = arch.substr(0, arch.find(':'));
+  return arch == "gfx1100" || arch == "gfx1101" || arch == "gfx1102" ||
+         arch == "gfx1103" || arch == "gfx1150" || arch == "gfx1151" ||
+         arch == "gfx1152" || arch == "gfx1153" || arch == "gfx1170" ||
+         arch == "gfx1171" || arch == "gfx1200" || arch == "gfx1201";
+}
+
 inline bool swmmac_arch(std::string_view arch) {
   arch = arch.substr(0, arch.find(':'));
   return arch == "gfx1200" || arch == "gfx1201";

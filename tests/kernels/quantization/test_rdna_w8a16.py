@@ -324,6 +324,9 @@ def test_rdna_w8a16_dispatch_boundaries(M, K, expected_path, monkeypatch):
 
     monkeypatch.setattr(ops, "wvSplitK_int8", fake("hip"), raising=False)
     monkeypatch.setattr(w8a16, "triton_w8a16_gemm", fake("triton"))
+    # This CPU-only test checks shape dispatch; actual native eligibility has
+    # its own device/layout policy tests.
+    monkeypatch.setattr(w8a16, "packed_native_eligible", lambda *a, **kw: True)
 
     out = w8a16._rdna_w8a16_apply_impl(x, w_q, scale, None, 40)
 

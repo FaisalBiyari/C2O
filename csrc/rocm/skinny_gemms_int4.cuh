@@ -915,8 +915,7 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
       in_a.get_device_index());
   const auto* props = get_device_prop();
   const std::string_view arch = props->gcnArchName;
-  STD_TORCH_CHECK((arch.substr(0, 5) == "gfx11" || arch.substr(0, 5) == "gfx12") &&
-                      props->warpSize == 32,
+  STD_TORCH_CHECK(rdna_arch(arch) && props->warpSize == 32,
                   "INT4 requires supported RDNA wave32");
   auto M_in = in_a.size(0);
   auto K_in = in_b.size(1);

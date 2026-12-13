@@ -19,6 +19,7 @@ transposes tiles in-register). No dual weight storage unless
 from contextlib import AbstractContextManager, nullcontext
 
 import torch
+from vllm.model_executor.c2o_quant_utils import packed_native_eligible
 
 from vllm import _custom_ops as ops
 from vllm.config import get_current_vllm_config
@@ -774,8 +775,12 @@ def _rdna_hybrid_w4a16_apply_impl(
 
     symmetry = "asym" if w_zp is not None else "sym"
 
-    if _max_skinny_batch_size() >= M and (
-        K * M <= MEDIUM_SKINNY_LIMIT_ELEMENTS or _on_gfx115x()
+    if (
+        _max_skinny_batch_size() >= M
+        and (K * M <= MEDIUM_SKINNY_LIMIT_ELEMENTS or _on_gfx115x())
+        and packed_native_eligible(
+            x_2d, w_q, w_s, bias, cu_count, bits=4, group_size=group_size, zp=w_zp
+        )
     ):
         with _profile_scope(f"wvsplitk_int4 {M}x{N}x{K} g={group_size} {symmetry}"):
             return ops.wvSplitK_int4_g(w_q, x_2d, w_s, cu_count, group_size, w_zp, bias)
@@ -997,7 +1002,7 @@ class RDNAHybridW4A16LinearKernel(MPLinearKernel):
         N = w_q.shape[0]
         out_shape = x.shape[:-1] + (N,)
 
-        cu_count = num_compute_units()
+        cu_count = num_compute_units(x_2d.device.index)
         output = torch.ops.vllm.rdna_hybrid_w4a16_apply(
             x_2d,
             w_q,

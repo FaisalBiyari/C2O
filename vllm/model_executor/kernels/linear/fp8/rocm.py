@@ -7,7 +7,7 @@ import torch
 import vllm.envs as envs
 from vllm import _custom_ops as ops
 from vllm.platforms import current_platform
-from vllm.utils.platform_utils import num_compute_units
+from vllm.model_executor.c2o_quant_utils import fp8_native_cu_count
 from vllm.utils.torch_utils import direct_register_custom_op
 
 from .base import (
@@ -24,21 +24,9 @@ def rocm_per_tensor_float_w8a8_scaled_mm_impl(
     Bs: torch.Tensor,
     bias: torch.Tensor,
 ) -> torch.Tensor:
-    if (
-        A.shape[0] <= 4
-        and B.shape[0] % 16 == 0  # M TODO: needed?
-        and B.shape[1] % 16 == 0  # K
-        and ((bias is None) or (bias.dtype == out_dtype))
-    ):
-        output = ops.wvSplitKQ(
-            B.t(),
-            A,
-            out_dtype,
-            As,
-            Bs,
-            num_compute_units(),
-            bias,
-        )
+    cu = fp8_native_cu_count(A, B.t(), out_dtype, As, Bs, bias) if B.ndim == 2 else None
+    if cu is not None:
+        output = ops.wvSplitKQ(B.t(), A, out_dtype, As, Bs, cu, bias)
     # Fallback
     else:
         output = torch._scaled_mm(

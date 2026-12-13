@@ -12,6 +12,7 @@ weight is kept or materialised per call.
 """
 
 import torch
+from vllm.model_executor.c2o_quant_utils import packed_native_eligible
 
 from vllm.model_executor.layers.quantization.utils.quant_utils import (
     unpack_quantized_values_into_int32,
@@ -275,12 +276,16 @@ def _rdna_w8a16_apply_impl(
         and K % 16 == 0
         and w_q.stride(0) % 16 == 0
     )
+    native_x = x_2d.contiguous() if use_skinny else None
+    use_skinny = use_skinny and packed_native_eligible(
+        native_x, w_q, w_s, bias, cu_count, bits=8
+    )
     name = "wvsplitk_int8" if use_skinny else "triton_w8a16"
     with _profile_scope(f"{name} {M}x{N}x{K}"):
         if use_skinny:
             import vllm._custom_ops as ops
 
-            return ops.wvSplitK_int8(w_q, x_2d.contiguous(), w_s, cu_count, bias)
+            return ops.wvSplitK_int8(w_q, native_x, w_s, cu_count, bias)
         return triton_w8a16_gemm(x_2d, w_q, w_s, bias)
 
 
@@ -376,6 +381,6 @@ class RDNAW8A16LinearKernel(MPLinearKernel):
         w_q, w_s, _ = self._get_weight_params(layer)
         x_2d = x.reshape(-1, x.shape[-1])
         output = torch.ops.vllm.rdna_w8a16_apply(
-            x_2d, w_q, w_s, bias, num_compute_units()
+            x_2d, w_q, w_s, bias, num_compute_units(x_2d.device.index)
         )
         return output.reshape(x.shape[:-1] + (w_q.shape[0],))

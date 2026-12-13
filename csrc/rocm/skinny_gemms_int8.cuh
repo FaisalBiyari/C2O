@@ -238,7 +238,7 @@ torch::stable::Tensor wvSplitK_int8_impl(VLLM_SKINNY_INT8_SIG) {
   const torch::stable::accelerator::DeviceGuard device_guard(
       in_a.get_device_index());
   const auto* props = get_device_prop();
-  STD_TORCH_CHECK(on_gfx1x() && props->warpSize == 32 &&
+  STD_TORCH_CHECK(rdna_arch(props->gcnArchName) && props->warpSize == 32 &&
                       props->maxThreadsPerBlock >= 512,
                   "wvSplitK_int8 requires supported RDNA wave32");
 
