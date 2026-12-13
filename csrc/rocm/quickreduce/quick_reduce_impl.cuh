@@ -705,6 +705,8 @@ struct CodecQ8 : public CodecBase {
 template <typename T, class Codec, bool cast_bf2half>
 struct AllReduceTwoshot {
   static_assert(sizeof(T) == 2);
+  static_assert(Codec::kTransmittedTileSize <= kTileSize,
+                "QuickReduce IPC slot must fit the transmitted tile");
 
   static constexpr int kWorldSize = Codec::kWorldSize;
 
