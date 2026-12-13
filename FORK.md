@@ -14,15 +14,20 @@
 > 128 MiB; the stock baseline is never reduced). Explicit tile overrides
 > must divide the KV-cache block size. The pinned reference stack is Python
 > 3.14 / PyTorch 2.14.0+rocm10.1.0 / ROCm 10.1.0; do not reuse the historical
-> binary environment or TunableOp cache as qualified artifacts. Run
-> `python tools/c2o_runtime_preflight.py --devices 8` before native testing.
+> binary environment or TunableOp cache as qualified artifacts. The candidate
+> now also changes the native skinny-GEMM host predicates, so even a wheel
+> built from the unmodified pinned upstream commit is insufficient. Build the
+> exact candidate native sources and verify artifact provenance. Run
+> `python tools/c2o_runtime_preflight.py --devices 8` before native testing;
+> the preflight does not independently attest the native binary's source.
 
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 
 - **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
-- **Footprint in `vllm/`:** 9 files, +563 lines, −1 line. No C++/`csrc` changes
-  (`csrc/` is untouched across the entire delta) and no new dependencies. Supporting files
+- **Historical v0.33.0 footprint in `vllm/`:** 9 files, +563 lines, −1 line.
+  The historical delta had no C++/`csrc` changes or new dependencies; this is
+  not the footprint of the newer integration candidate. Supporting files
   (`FORK.md`, `README.md`, `.gitignore`, `examples/`, `tunableop/`) are additive.
 - **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:c2o`
   (full upstream ancestry is retained — `git log` reaches the real vLLM history, so blame
@@ -239,6 +244,10 @@ upstream ROCm documentation to acquire and validate the reference dependency
 closure and native build. Python 3.14, ROCm 10.1.0, PyTorch
 2.14.0+rocm10.1.0, and the exact Triton build are the reference targets.
 No production-ready installer or qualified wheel is supplied on this branch.
+The native C++ host corrections require a clean rebuild of the exact
+candidate, not `VLLM_USE_PRECOMPILED` with unmodified upstream artifacts
+or a Python-only overlay. Verify the candidate artifact hashes and native
+build provenance separately from the runtime preflight.
 
 After the matched native environment and local model are prepared:
 

@@ -479,3 +479,33 @@ setuptools build experiments, complete SBOM, independent native builds,
 advisory scan, actual GPU code-object and runtime ABI qualification remain
 open. GitHub returned zero runs for the integration branch during this
 stage; no remote CI success is claimed.
+
+## 9. Native host dispatch source correction — 2026-12-13
+
+See the integration record's "Device-specific native dispatch and eager
+override" section for the three code commits and 37 new targeted CPU
+regression cases. The previous 27 artifact-tool cases were rerun against
+their exact committed source/test blobs and all passed.
+
+The new Python guard applies to the candidate's gfx90a dispatch and
+direct padding helper. It is not proof that arbitrary direct calls into
+the upstream native ABI are safe. Conservative fallback and the C++
+device-property lookup overhead must be benchmarked, and the complete
+ROCm extension build and GPU tests remain required. The current
+runtime preflight validates versions, paths and operator registration;
+it cannot attest that the native extension was compiled from the
+corrected source. Because csrc/rocm/skinny_gemms.cuh and
+skinny_gemms_swmmac.cu now differ from upstream, even an exact pinned
+upstream precompiled wheel cannot replace a clean candidate build.
+Record and verify its native artifact hashes, compiler/toolchain
+identity and complete build provenance.
+
+The isolated offline workflow now includes native skinny-GEMM and
+runner/dispatch path triggers, checks that the host tools are present,
+and syntax-checks the targeted CPU tests and edited Python modules.
+It still does not install or run the PyTorch-dependent suite or compile
+HIP code. Actual Actions permissions and remote execution remain
+unverified. Local dependency acquisition is still blocked by DNS;
+the full resolved dependency closure, advisory scan, patched setuptools
+experiment, complete SBOM, native builds and GPU qualification remain
+open.

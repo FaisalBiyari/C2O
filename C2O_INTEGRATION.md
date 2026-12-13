@@ -280,6 +280,57 @@ qualification were obtained. No kernel/tuning source was changed.
 See [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) section 8 for commands,
 limitations and next source-audit targets. Remote CI remains unverified.
 
+## Device-specific native dispatch and eager override — 2026-12-13
+
+- `cd9dc2534d776cdeb2fec09c3eb850ab54c33ea1`: use the operand GPU index
+  rather than device 0 for the ROCm CU query. On gfx90a the Python
+  dispatch now conservatively requires matching device/dtype, positive
+  contiguous 2D operands, compatible K and alignment, signed-int32
+  element-offset bounds, and ordinary compatible vector bias or no
+  bias. Unsupported cases use generic linear; they must not silently
+  re-enter the upstream native skinny route. Direct row padding checks
+  the supplied CU count against the actual device before a native
+  launch. The gfx950 reduction-counting and RDNA4 skinny paths are
+  excluded for actual gfx90a operands. The C2O tuning tables are unchanged.
+- `a3f625a8a08039c3cbcf9bc7902f82be9fbd3e9d`: the native skinny-GEMM
+  host predicates no longer cache the first device's architecture or
+  LDS size for the process. Resolve the guarded current device through
+  upstream's existing per-device property cache, with string views;
+  preserve the existing architecture/LDS predicates. Move SWMMAC's
+  architecture check after its device guard. This is a native C++
+  change and requires a fresh build of the candidate itself.
+- `4455fa25103b7a380494636150d200d412340848`: validate the optional
+  long-context eager threshold before accessing request metadata. The
+  disabled path avoids the previous per-step NumPy indexing, widening
+  and addition; exclude profiling explicitly. Enabled batches still use
+  the strict greater-than threshold, int64 context sum and existing DP
+  graph coordination.
+
+Local targeted evidence: 24 new Python native-dispatch policy/isolated
+dispatch cases, two native host predicate/order cases (including a
+standalone g++ compilation with simulated current-device properties),
+and 11 isolated runner-decision cases passed. The previous 27 native
+artifact/SBOM/build-comparison tests were also rerun successfully,
+using the exact six committed blobs. This is 37 new passes plus 27
+rerun passes, not a fresh full-suite pass. The new helper and test blobs
+matched the tested files. The dispatcher, predicate and runner excerpts
+were checked against their tested source fingerprints before applying
+the commits. Full module imports, HIP translation-unit builds and
+actual native launches were not executed. The existing workspace tests
+were adjusted to mock the new CU check, but their complete suite was
+not rerun in this stage.
+
+Conservative generic fallback can change backend selection for valid
+non-2D, non-contiguous, or unusual-bias operands; requalify performance
+and numerical behavior. The C++ property-cache change adds current-device
+queries to native host dispatch. Its overhead is unmeasured. The direct
+upstream native operator API is not comprehensively hardened by the
+Python guard; direct callers and remaining native indexing/launch
+validation require separate review. Mixed-architecture vLLM execution
+as a whole is not certified. The source-only and mocked CPU evidence
+does not qualify gfx90a GPU numerics, graph replay, DP agreement or
+performance.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
@@ -293,8 +344,10 @@ limitations and next source-audit targets. Remote CI remains unverified.
 4. Test new split-KV scratch sizing, 16/256 segment A/B, 2D prefill and 3D
    speculative verification, batch-invariant and quantized-KV fallback,
    long-context graph/eager selection and DP synchronization.
-5. Build against the current upstream ROCm/PyTorch/Triton/native extension
-   ABI. Do not reuse a v0.33.0 binary wheel with this newer source tree.
+5. Build the exact corrected candidate against the pinned reference
+   ROCm/PyTorch/Triton/native extension ABI. Do not reuse v0.33.0 or
+   unmodified upstream native binaries; the candidate has C++ changes.
+   Verify build provenance and artifact identity independently of preflight.
 6. Validate the new server CLI and launcher flags, TunableOp fingerprint,
    collective/NCCL settings and both historical TP8 production profiles
    on MI250. Benchmarks in FORK.md are historical, not candidate results.
