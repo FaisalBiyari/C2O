@@ -22,13 +22,14 @@ from vllm.utils.math_utils import largest_power_of_2_divisor
 from vllm.v1.attention.ops.triton_attention_helpers import (
     apply_alibi_to_score,
     apply_softcap,
-    cdiv_fn,
     compute_kv_seq_mask,
     compute_tile_loop_bounds,
     init_softmax_M,
+    load_physical_blocks,
     load_qq_bias_tile,
     resolve_seq_and_query_len,
     softmax_step,
+    split_k_segment_layout,
     store_segm_reduce_scalars,
 )
 from vllm.v1.attention.ops.triton_reshape_and_cache_flash import ONE_WAVE_WRITE
@@ -385,8 +386,10 @@ def _attn_packed(
         return
 
     if IS_3D:
-        tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
-        if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
+        _, tiles_per_segment, num_active_segments = split_k_segment_layout(
+            seq_len, NUM_SEGMENTS_PER_SEQ, 0, TILE_SIZE, False
+        )
+        if segm_idx >= num_active_segments:
             return
     else:
         tiles_per_segment = 0
@@ -474,9 +477,9 @@ def _attn_packed(
         seq_offset = j * TILE_SIZE + offs_t
         tile_mask = seq_offset < max_seq_prefix_len
 
-        physical_block_idx = tl.load(
-            block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE
-        ).to(tl.int64)
+        physical_block_idx = load_physical_blocks(
+            block_tables_ptr, block_table_offset, seq_offset, BLOCK_SIZE, tile_mask
+        )
 
         slot_in_blk = seq_offset % BLOCK_SIZE
         k_off = (

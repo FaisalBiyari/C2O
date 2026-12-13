@@ -31,13 +31,16 @@ from vllm.triton_utils import tl, triton
 from vllm.v1.attention.ops.triton_attention_helpers import (
     apply_alibi_to_score,
     apply_softcap,
-    cdiv_fn,
     compute_kv_seq_mask,
     compute_tile_loop_bounds,
     find_seq_idx,
     init_softmax_M,
+    load_physical_blocks,
     resolve_seq_and_query_len,
     softmax_step,
+    split_k_reduce_output,
+    split_k_reduce_weights,
+    split_k_segment_layout,
     store_segm_reduce_scalars,
 )
 
@@ -131,8 +134,10 @@ def kernel_unified_attention_diffkv(
         return
 
     if IS_3D:
-        tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
-        if segm_idx * tiles_per_segment * TILE_SIZE >= seq_len:
+        _, tiles_per_segment, num_active_segments = split_k_segment_layout(
+            seq_len, NUM_SEGMENTS_PER_SEQ, 0, TILE_SIZE, False
+        )
+        if segm_idx >= num_active_segments:
             return
     else:
         tiles_per_segment = 0
@@ -205,9 +210,9 @@ def kernel_unified_attention_diffkv(
         seq_offset = j * TILE_SIZE + offs_t
         tile_mask = seq_offset < max_seq_prefix_len
 
-        physical_block_idx = tl.load(
-            block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE
-        ).to(tl.int64)
+        physical_block_idx = load_physical_blocks(
+            block_tables_ptr, block_table_offset, seq_offset, BLOCK_SIZE, tile_mask
+        )
 
         v_offset = (
             physical_block_idx[:, None] * stride_v_cache_0
@@ -351,13 +356,19 @@ def kernel_reduce_segments_diffkv(
     query_token_idx = tl.program_id(0)
     query_head_idx = tl.program_id(1)
 
+    # Graph padding has no valid sequence or scratch row.
+    if query_token_idx >= tl.load(query_start_len_ptr + num_seqs):
+        return
     seq_idx = find_seq_idx(
         query_start_len_ptr, query_token_idx, num_seqs, BLOCK_Q, False
     )
     seq_len = tl.load(seq_lens_ptr + seq_idx)
+    if seq_len <= 0:
+        return
 
-    tiles_per_segment = cdiv_fn(seq_len, NUM_SEGMENTS_PER_SEQ * TILE_SIZE)
-    act_num_segments = cdiv_fn(seq_len, tiles_per_segment * TILE_SIZE)
+    _, _, act_num_segments = split_k_segment_layout(
+        seq_len, NUM_SEGMENTS_PER_SEQ, 0, TILE_SIZE, False
+    )
     segm_mask = tl.arange(0, NUM_SEGMENTS_PER_SEQ) < tl.full(
         [NUM_SEGMENTS_PER_SEQ], act_num_segments, dtype=tl.int32
     )
@@ -371,13 +382,10 @@ def kernel_reduce_segments_diffkv(
         + tl.arange(0, NUM_SEGMENTS_PER_SEQ)
     )
     segm_max = tl.load(segm_max_ptr + segm_offset, mask=segm_mask, other=float("-inf"))
-    overall_max = tl.max(segm_max)
-    # Graph-capture dummy lengths can leave a query with no causal keys.
-    overall_max = tl.where(overall_max > float("-inf"), overall_max, 0.0)
-
     segm_expsum = tl.load(segm_expsum_ptr + segm_offset, mask=segm_mask, other=0.0)
-    segm_expsum = segm_expsum * tl.exp(segm_max - overall_max)
-    overall_expsum = tl.sum(segm_expsum)
+    valid_segment, segment_scale, overall_expsum = split_k_reduce_weights(
+        segm_mask, segm_max, segm_expsum
+    )
 
     segm_output_offset = (
         query_token_idx.to(tl.int64)
@@ -388,12 +396,10 @@ def kernel_reduce_segments_diffkv(
     )
     segm_output = tl.load(
         segm_output_ptr + segm_output_offset,
-        mask=segm_mask[:, None] & dim_mask[None, :],
+        mask=valid_segment[:, None] & dim_mask[None, :],
         other=0.0,
     )
-    segm_output *= tl.exp(segm_max - overall_max)[:, None]
-    acc_sum = tl.sum(segm_output, axis=0)
-    acc = tl.where(overall_expsum == 0.0, 0.0, acc_sum / overall_expsum)
+    acc = split_k_reduce_output(segm_output, segment_scale, overall_expsum)
 
     output_offset = (
         query_token_idx * output_stride_0

@@ -161,15 +161,54 @@ def split_k_segment_layout(
     `kernel_unified_attention` and `reduce_segments`, which must agree on
     the layout.
     """
+    # Padding/empty sequences have no active segments. Use widened ceil-div
+    # arithmetic so adding TILE_SIZE-1 cannot wrap an int32 sequence length.
+    seq_len = tl.maximum(seq_len, 0).to(tl.int64)
     if WINDOW_SEGMENTS:
         base_tile = tl.maximum(seq_len - SLIDING_WINDOW, 0) // TILE_SIZE
         num_tiles = cdiv_fn(seq_len, TILE_SIZE) - base_tile
     else:
         base_tile = 0
         num_tiles = cdiv_fn(seq_len, TILE_SIZE)
-    tiles_per_segment = cdiv_fn(num_tiles, NUM_SEGMENTS)
+    num_tiles = tl.maximum(num_tiles, 0)
+    tiles_per_segment = tl.maximum(cdiv_fn(num_tiles, NUM_SEGMENTS), 1)
     num_active = cdiv_fn(num_tiles, tiles_per_segment)
     return base_tile, tiles_per_segment, num_active
+
+
+@triton.jit
+def load_physical_blocks(block_tables_ptr, block_table_offset, seq_offset,
+                         BLOCK_SIZE: tl.constexpr, tile_mask):
+    """Do not read padded page indices even if the KV load is masked."""
+    return tl.load(
+        block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE,
+        mask=tile_mask,
+        other=0,
+    ).to(tl.int64)
+
+
+@triton.jit
+def split_k_reduce_weights(segm_mask, segm_max, segm_expsum):
+    """Combine segment scalar statistics, excluding empty segments."""
+    # Preserve a NaN in an otherwise active segment as a numerical failure;
+    # do not multiply invalid/empty scratch values by zero.
+    has_sum = (segm_expsum > 0.0) | (segm_expsum != segm_expsum)
+    valid_segment = segm_mask & has_sum & (segm_max != float("-inf"))
+    segm_max = tl.where(valid_segment, segm_max, float("-inf"))
+    overall_max = tl.max(segm_max)
+    overall_max = tl.where(overall_max == float("-inf"), 0.0, overall_max)
+    segment_scale = tl.where(valid_segment, tl.exp(segm_max - overall_max), 0.0)
+    safe_sum = tl.where(valid_segment, segm_expsum, 0.0)
+    overall_expsum = tl.sum(safe_sum * segment_scale)
+    return valid_segment, segment_scale, overall_expsum
+
+
+@triton.jit
+def split_k_reduce_output(segm_output, segment_scale, overall_expsum):
+    """Reduce already masked partials with a nonzero denominator."""
+    acc_sum = tl.sum(segm_output * segment_scale[:, None], axis=0)
+    denominator = tl.where(overall_expsum == 0.0, 1.0, overall_expsum)
+    return tl.where(overall_expsum == 0.0, 0.0, acc_sum / denominator)
 
 
 @triton.jit

@@ -26,9 +26,12 @@ from vllm.v1.attention.ops.triton_attention_helpers import (
     compute_tile_loop_bounds,
     find_seq_idx,
     init_softmax_M,
+    load_physical_blocks,
     load_qq_bias_tile,
     resolve_seq_and_query_len,
     softmax_step,
+    split_k_reduce_output,
+    split_k_reduce_weights,
     split_k_segment_layout,
     store_segm_reduce_scalars,
 )
@@ -581,9 +584,9 @@ def kernel_unified_attention(
         seq_offset = j * TILE_SIZE + offs_t
         tile_mask = seq_offset < max_seq_prefix_len
 
-        physical_block_idx = tl.load(
-            block_tables_ptr + block_table_offset + seq_offset // BLOCK_SIZE
-        ).to(tl.int64)
+        physical_block_idx = load_physical_blocks(
+            block_tables_ptr, block_table_offset, seq_offset, BLOCK_SIZE, tile_mask
+        )
 
         if USE_TD:
             # All TILE_SIZE slots within a single KV tile map to one
@@ -919,16 +922,9 @@ def reduce_segments(
     )
     segm_max = tl.load(segm_max_ptr + segm_offset, mask=segm_mask, other=float("-inf"))
     segm_expsum = tl.load(segm_expsum_ptr + segm_offset, mask=segm_mask, other=0.0)
-    # Empty segments must not set the maximum. Unvisited segments retain
-    # the M=-inf,L=1 initial state.
-    valid_segment = segm_mask & (segm_expsum > 0) & (segm_max != float("-inf"))
-    segm_max = tl.where(valid_segment, segm_max, float("-inf"))
-    overall_max = tl.max(segm_max)
-
-    # load and rescale segment exp sums
-    segment_scale = tl.where(valid_segment, tl.exp(segm_max - overall_max), 0.0)
-    segm_expsum = segm_expsum * segment_scale
-    overall_expsum = tl.sum(segm_expsum)
+    valid_segment, segment_scale, overall_expsum = split_k_reduce_weights(
+        segm_mask, segm_max, segm_expsum
+    )
 
     # load, rescale, and add segment attention outputs
     segm_output_offset = (
@@ -940,13 +936,10 @@ def reduce_segments(
     )
     segm_output = tl.load(
         segm_output_ptr + segm_output_offset,
-        mask=segm_mask[:, None] & dim_mask[None, :],
+        mask=valid_segment[:, None] & dim_mask[None, :],
         other=0.0,
     )
-    segm_output *= segment_scale[:, None]
-    acc_sum = tl.sum(segm_output, axis=0)
-    # safely divide by overall_expsum, returning 0.0 if overall_expsum is 0
-    acc = tl.where(overall_expsum == 0.0, 0.0, acc_sum / overall_expsum)
+    acc = split_k_reduce_output(segm_output, segment_scale, overall_expsum)
 
     if USE_FP8:
         acc = acc * tl.load(out_scale_inv)
