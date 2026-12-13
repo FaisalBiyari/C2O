@@ -18,6 +18,7 @@ on:
       - "vllm/v1/worker/gpu/model_runner.py"
       - "csrc/rocm/skinny_gemms*.cu"
       - "csrc/rocm/skinny_gemms*.cuh"
+      - "csrc/rocm/skinny_gemms_contract.h"
       - "tests/c2o_cpu/**"
       - "tests/test_c2o_config.py"
 

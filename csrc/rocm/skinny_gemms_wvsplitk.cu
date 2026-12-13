@@ -7,24 +7,58 @@
 #include <type_traits>
 
 #include "skinny_gemms.cuh"
+#include "skinny_gemms_contract.h"
 
 torch::stable::Tensor wvSplitK(
     const torch::stable::Tensor& in_a, const torch::stable::Tensor& in_b,
     const std::optional<torch::stable::Tensor>& in_bias,
     const int64_t CuCount) {
-  auto M_in = in_a.size(0);
-  auto K_in = in_a.size(1);
-  auto N_in = in_b.size(0);
-  auto Kap_in = in_a.stride(0);
-  auto Kbp_in = in_b.stride(0);
-  auto Bx_in =
-      (in_bias.has_value() && in_bias->numel() > 0)
-          ? (in_bias->sizes().size() == 2) ? in_bias->size(1) : in_bias->size(0)
-          : 1;
-  auto By_in = (in_bias.has_value() && in_bias->numel() > 0 &&
-                in_bias->sizes().size() == 2)
-                   ? in_bias->size(0)
-                   : 1;
+  STD_TORCH_CHECK(in_a.is_cuda() && in_b.is_cuda(),
+                  "wvSplitK operands must be CUDA/HIP tensors");
+  STD_TORCH_CHECK(in_a.device() == in_b.device(),
+                  "wvSplitK operands must share a device");
+  STD_TORCH_CHECK(in_a.dim() == 2 && in_b.dim() == 2,
+                  "wvSplitK operands must be matrices");
+  const auto M_in = in_a.size(0);
+  const auto K_in = in_a.size(1);
+  const auto N_in = in_b.size(0);
+  const auto Kap_in = in_a.stride(0);
+  const auto Kbp_in = in_b.stride(0);
+  STD_TORCH_CHECK(in_b.size(1) == K_in,
+                  "wvSplitK inner dimensions must match");
+  STD_TORCH_CHECK(in_a.stride(1) == 1 && in_b.stride(1) == 1 &&
+                      in_b.is_contiguous(),
+                  "wvSplitK requires contiguous K and dense activations");
+  const torch::stable::accelerator::DeviceGuard device_guard(
+      in_a.get_device_index());
+  const auto* props = get_device_prop();
+  STD_TORCH_CHECK(vllm::skinny_contract::wv_geometry(
+                      M_in, K_in, N_in, Kap_in, Kbp_in, CuCount,
+                      props->maxGridSize[0]),
+                  "wvSplitK invalid dimensions, strides or grid");
+  const auto weight_address =
+      reinterpret_cast<uintptr_t>(in_a.const_data_ptr());
+  const auto activation_address =
+      reinterpret_cast<uintptr_t>(in_b.const_data_ptr());
+  STD_TORCH_CHECK(vllm::skinny_contract::vector_width_ok(
+                      K_in, Kap_in, Kbp_in, weight_address,
+                      activation_address, 8),
+                  "wvSplitK requires aligned operands");
+  int64_t Bx_in = 1;
+  int64_t By_in = 1;
+  if (in_bias.has_value()) {
+    STD_TORCH_CHECK(in_bias->is_cuda() && in_bias->device() == in_a.device() &&
+                        in_bias->scalar_type() == in_a.scalar_type() &&
+                        in_bias->is_contiguous(),
+                    "wvSplitK bias must be contiguous on the operand device with matching dtype");
+    STD_TORCH_CHECK(in_bias->dim() == 1 || in_bias->dim() == 2,
+                    "wvSplitK bias must have rank one or two");
+    Bx_in = in_bias->size(in_bias->dim() - 1);
+    By_in = in_bias->dim() == 2 ? in_bias->size(0) : 1;
+    STD_TORCH_CHECK((Bx_in == 1 || Bx_in == M_in) &&
+                        (By_in == 1 || By_in == N_in),
+                    "wvSplitK bias must broadcast to the output");
+  }
 
   STD_TORCH_CHECK(in_a.scalar_type() == in_b.scalar_type(),
                   "in_a and in_b must have the same dtype, got ",
@@ -40,8 +74,6 @@ torch::stable::Tensor wvSplitK(
 
   dim3 grid(CuCount);
 
-  const torch::stable::accelerator::DeviceGuard device_guard(
-      in_a.get_device_index());
   const cudaStream_t stream = get_current_cuda_stream(in_a.get_device_index());
   const int max_lds_len = get_lds_size() / 2;
 
@@ -54,6 +86,12 @@ torch::stable::Tensor wvSplitK(
 //   A_CHUNK = elements per thread per load; above 8 it needs K % A_CHUNK == 0
 #define WVSPLITK_CFG_AC(_THRDS, _WVPRGRP, _YTILE, _UNRL, _N, _AC)             \
   {                                                                           \
+    STD_TORCH_CHECK(M_in >= _YTILE &&                                       \
+                        _THRDS * _WVPRGRP <= props->maxThreadsPerBlock &&   \
+                        vllm::skinny_contract::vector_width_ok(             \
+                            K_in, Kap_in, Kbp_in, weight_address,           \
+                            activation_address, _AC),                       \
+                    "wvSplitK unsupported tile geometry or vector alignment");\
     dim3 block(_THRDS, _WVPRGRP);                                             \
     int __wvPrGrp = mindiv(M_in, CuCount * _YTILE, _WVPRGRP);                 \
     if ((Kbp_in * N_in <= max_lds_len) && (M_in % _YTILE == 0))               \

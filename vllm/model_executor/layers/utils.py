@@ -614,7 +614,8 @@ def rocm_unquantized_gemm_impl(
         and bias is None
         and m % 4 == 0
         and n == 1
-        and k <= 8192
+        # LLMM1's final reduction handles at most 16 waves.
+        and k <= (8192 if actual_gfx90a or not on_gfx1x() else 4096)
     )
 
     if use_wvsplitk:

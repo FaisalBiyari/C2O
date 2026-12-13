@@ -257,20 +257,22 @@ __global__ void LLGemm1_kernel(const scalar_t* in_a, const scalar_t* in_b,
 
 #pragma unroll
   for (int i = 0; i < NUM_A_ROWS_PER_BLOCK; i++) {
-    // Multiply-add on 8 scalar_t.
-    ah2lptr = Ah2ptr + i * 4;
-    Af2 = *(ah2lptr);
-    acch2 = __hmul2(Af2, colB_elem4x);
-    Af2 = *(ah2lptr + 1);
-    acch2 = __hfma2(Af2, colB_elem4y, acch2);
-    Af2 = *(ah2lptr + 2);
-    acch2 = __hfma2(Af2, colB_elem4z, acch2);
-    Af2 = *(ah2lptr + 3);
-    acch2 = __hfma2(Af2, colB_elem4w, acch2);
-    S = __s22float2(acch2);
-
-    // See comment above concerning the if guard.
-    acc[i] = (threadid * 8 < K ? S.x + S.y : 0.f);
+    // Idle lanes participate in the reductions but must not consume
+    // uninitialized register values from the guarded load above.
+    acc[i] = 0.f;
+    if (threadid * 8 < K) {
+      ah2lptr = Ah2ptr + i * 4;
+      Af2 = *(ah2lptr);
+      acch2 = __hmul2(Af2, colB_elem4x);
+      Af2 = *(ah2lptr + 1);
+      acch2 = __hfma2(Af2, colB_elem4y, acch2);
+      Af2 = *(ah2lptr + 2);
+      acch2 = __hfma2(Af2, colB_elem4z, acch2);
+      Af2 = *(ah2lptr + 3);
+      acch2 = __hfma2(Af2, colB_elem4w, acch2);
+      S = __s22float2(acch2);
+      acc[i] = S.x + S.y;
+    }
   }
 
 // all reduce across warp.
