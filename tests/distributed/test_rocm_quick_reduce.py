@@ -59,6 +59,7 @@ def _make_quick_allreduce(
 
     qar = QuickAllReduce.__new__(QuickAllReduce)
     qar._flydsl_int4 = None
+    qar.device = torch.device("cpu")  # CPU policy-only test double
     qar.disabled = disabled
     qar.world_size = world_size
     qar.use_fp16_kernels = use_fp16_kernels
@@ -718,6 +719,7 @@ def test_quick_allreduce_rocm_arch_available(gcn_arch_name, expected):
 
     qar = QuickAllReduce.__new__(QuickAllReduce)
     qar._flydsl_int4 = None
+    qar.device = torch.device("cuda:1")
     qar.disabled = True
 
     with (
@@ -739,6 +741,7 @@ def test_quick_allreduce_rocm_arch_available_handles_probe_failure():
 
     qar = QuickAllReduce.__new__(QuickAllReduce)
     qar._flydsl_int4 = None
+    qar.device = torch.device("cuda:1")
     qar.disabled = True
 
     with (
