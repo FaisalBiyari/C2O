@@ -3,6 +3,7 @@
 //
 // Host-side launcher of the SWMMAC skinny GEMM; kernels in skinny_gemms.cuh.
 #include "skinny_gemms.cuh"
+#include "skinny_gemms_quant_contract.h"
 
 torch::stable::Tensor swmmacGEMM(
     const torch::stable::Tensor& in_a, const torch::stable::Tensor& in_b,
@@ -22,7 +23,11 @@ torch::stable::Tensor swmmacGEMM(
                   "A and B must be on the same device");
   const torch::stable::accelerator::DeviceGuard device_guard(
       in_a.get_device_index());
-  STD_TORCH_CHECK(on_gfx120x(), "swmmacGEMM is only supported on GFX120x");
+  using namespace vllm::skinny_contract;
+  const auto* props = get_device_prop();
+  STD_TORCH_CHECK(swmmac_arch(props->gcnArchName) && props->warpSize == 32 &&
+                      props->maxThreadsPerBlock >= 128,
+                  "swmmacGEMM requires GFX1200/1201 wave32");
   STD_TORCH_CHECK(in_a.is_contiguous(), "A must be contiguous");
   STD_TORCH_CHECK(in_b.is_contiguous(), "B must be contiguous");
 
@@ -35,19 +40,26 @@ torch::stable::Tensor swmmacGEMM(
   constexpr int regular_waves_per_block = 4;
   constexpr int threads_per_wave = 32;
 
-  const int M = static_cast<int>(in_b.size(0));
-  const int K = static_cast<int>(in_b.size(1));
-  const int N = static_cast<int>(in_a.size(0));
-  const int A_stride = static_cast<int>(in_a.stride(0));
+  const int64_t m = in_b.size(0), k = in_b.size(1), n = in_a.size(0);
+  STD_TORCH_CHECK(logical_M == m && n >= 5 && n <= 8 &&
+                      in_a.size(1) == k && in_a.stride(0) == k &&
+                      in_b.stride(0) == k && in_a.stride(1) == 1 &&
+                      in_b.stride(1) == 1 && k % k_per_instruction == 0 &&
+                      quant_geometry(m, k, n, k, k, k, CuCount,
+                                     props->maxGridSize[0], 8),
+                  "swmmacGEMM invalid dimensions, strides or CU count");
+  STD_TORCH_CHECK(std::min((m + 15) / 16, CuCount * 8) <=
+                      props->maxGridSize[0],
+                  "swmmacGEMM grid exceeds device limit");
+  STD_TORCH_CHECK(aligned_address(
+                      reinterpret_cast<uintptr_t>(in_a.const_data_ptr()), 16) &&
+                      aligned_address(
+                          reinterpret_cast<uintptr_t>(in_b.const_data_ptr()), 16),
+                  "swmmacGEMM requires 16-byte aligned operands");
 
-  STD_TORCH_CHECK(logical_M == M,
-                  "logical_M must match the row count of raw B");
-  STD_TORCH_CHECK(N >= 5 && N <= 8, "swmmacGEMM supports N in [5, 8]");
-  STD_TORCH_CHECK(in_a.size(1) == K, "A and B inner dimensions (K) must match");
-  STD_TORCH_CHECK(K % k_per_instruction == 0, "K must be divisible by ",
-                  k_per_instruction);
-
-  const bool has_bias = in_bias.has_value() && in_bias->numel() > 0;
+  const int M = static_cast<int>(m), K = static_cast<int>(k);
+  const int N = static_cast<int>(n), A_stride = K;
+  const bool has_bias = in_bias.has_value();
 
   if (has_bias) {
     STD_TORCH_CHECK(in_bias->is_cuda(), "bias must be a CUDA tensor");
@@ -62,17 +74,11 @@ torch::stable::Tensor swmmacGEMM(
 
   // Bias may be scalar, per-column, per-row, or full [N, M]. Bx is the
   // logical bias width used by swmmac_bias_index().
-  const int Bx = !has_bias
-                     ? 1
-                     : static_cast<int>(in_bias->dim() == 2 ? in_bias->size(1)
-                                                            : in_bias->size(0));
-
-  // By is the logical bias height. A 1D bias is treated as [1, M].
-  const int By =
-      !has_bias || in_bias->dim() == 1 ? 1 : static_cast<int>(in_bias->size(0));
-
-  STD_TORCH_CHECK((Bx == 1 || Bx == M) && (By == 1 || By == N),
+  const int64_t bx = !has_bias ? 1 : in_bias->size(in_bias->dim() - 1);
+  const int64_t by = !has_bias || in_bias->dim() == 1 ? 1 : in_bias->size(0);
+  STD_TORCH_CHECK((bx == 1 || bx == M) && (by == 1 || by == N),
                   "bias must be broadcastable to the [N, M] output");
+  const int Bx = static_cast<int>(bx), By = static_cast<int>(by);
 
   auto out_c = torch::stable::empty({N, M}, in_a.scalar_type(), std::nullopt,
                                     in_a.device());
