@@ -337,3 +337,145 @@ All full dependency acquisition, native binary inspection, real
 ROCm/Python 3.14 closure and setuptools compatibility experiments,
 comprehensive vulnerability screening, SBOM, and GPU qualification
 remain outstanding.
+
+## 8. Native inspection, build comparison and wheel SBOM — 2026-12-13
+
+Three new offline tools are available. Run them on independently approved,
+immutable inputs in a disposable, least-privilege Linux qualification
+environment. Do not interpret a locally calculated hash of an unknown
+artifact as an independent approval.
+
+### Static ELF inspection
+
+Commit `19724225becd591a7384c85d8ca73b8b141c7ccc` adds
+`tools/c2o_inspect_native.py`.
+
+```sh
+python tools/c2o_inspect_native.py /approved/artifact.so --sha256 APPROVED_SHA256
+# Only for artifacts expected to carry gfx90a code objects:
+python tools/c2o_inspect_native.py /approved/artifact.so --sha256 APPROVED_SHA256 --require-gfx90a
+```
+
+- Open a regular file without following its final symlink, check its
+  independently approved SHA-256, inspect the same descriptor, and rehash
+  it at the end. No import, dlopen, ldd or code execution from the artifact.
+- GNU readelf reports direct DT_NEEDED entries, RPATH/RUNPATH, required
+  symbol-version names and build IDs. Non-origin/empty search paths and
+  path-valued dependencies are flagged for review, not silently approved.
+  Origin-relative paths themselves also need review against actual deployment
+  directory ownership and permitted library search roots.
+- Inspect little-endian ELF64 AMD HSA code-object headers and supported
+  uncompressed Clang offload bundle tables in recognized ELF sections.
+  Require matching declared HIP target and inner ELF machine/architecture
+  flags for recognized targets. The gfx90a machine value 0x3f (low eight
+  e_flags bits) was checked against LLVM's ELF definitions. Recognized
+  architecture mapping is limited to gfx90a/gfx942/gfx950. Compressed
+  bundles, new offload formats and other architecture encodings require
+  separately qualified inspection tools. A header-only fixture can satisfy
+  the header parser, so this is **header evidence**, not proof of an
+  executable or complete kernel set.
+- The optional gfx90a gate fails if recognized coverage is absent or
+  unsupported sections were encountered. It does not prove that every
+  required kernel has a matching code object or that XNACK/SRAMECC
+  features, code-object ABI, symbol resolution, driver or runtime versions
+  agree. Resolve DT_NEEDED transitively against the actual controlled
+  environment and inspect code-object metadata, exported symbols and
+  per-kernel availability before native qualification.
+
+On local Python 3.13.5 and system gcc/readelf, all 11 new tests passed.
+The suite includes a compiled x86-64 shared object with DT_NEEDED and
+RUNPATH checks, wrong-hash/symlink rejection, and synthetic AMD HSA
+headers, offload tables, truncation and mismatch tests. Separately, the
+system libz.so.1 ELF was successfully inspected (DT_NEEDED libc.so.6,
+GLIBC version requirements and build ID). No actual ROCm/vLLM artifact
+or GPU kernel was obtained or qualified.
+
+### Python-wheel SBOM
+
+Commit `356d34ea6c6f43982298cd81d6217000a4eb5188` adds
+`tools/c2o_make_sbom.py`.
+
+```sh
+python tools/c2o_make_sbom.py /approved/wheels /approved/manifest.json \
+    /approved/roots.json --source-commit FULL_C2O_COMMIT > python-wheels.cdx.json
+```
+
+Requires the reference Linux x86_64 CPython 3.14 environment and the
+previously reviewed packaging dependency. The CLI invokes archive/RECORD
+inspection and closure validation, then emits a deterministic CycloneDX
+1.6 JSON wheel inventory with exact versions, PyPI package URLs, SHA-256
+hashes, dependency edges (including leaf nodes), selected extras, target
+markers and hashes of the input manifest/root bytes. The source commit is
+a caller-declared identity. The composition is explicitly incomplete:
+native, system and source components, licenses, advisory findings and
+publisher/build attestations are not included. Do not label this as the
+complete deployment SBOM or a vulnerability-free environment. Validate
+against the official CycloneDX schema and supplement with qualified native
+and system package inventory and dated vulnerability screening before
+release. Eight synthetic inventory/graph tests passed locally; the real
+reference-wheelhouse CLI and external schema validation are pending.
+
+### Build output comparison and provenance record
+
+Commit `7b307a91c3a1d95c3896855627696b56e3e64997` adds
+`tools/c2o_compare_builds.py`. Supply separate immutable output
+directories from two independently executed clean builds and a reviewed
+JSON comparison plan with these fields:
+
+```json
+{
+  "schema_version": 1,
+  "source_commit": "<40 lowercase hex characters>",
+  "build_input_manifest_sha256": "<64 lowercase hex characters>",
+  "runtime_manifest_sha256": "<64 lowercase hex characters>",
+  "recipe_sha256": "<64 lowercase hex characters>",
+  "artifacts": ["expected-wheel.whl"]
+}
+```
+
+```sh
+python tools/c2o_compare_builds.py /build-a/dist /build-b/dist /approved/plan.json
+```
+
+The comparison validates exact flat file membership, rejects symlinks
+and shared corresponding output inodes, hashes regular files and checks
+for metadata changes during hashing. It records both artifact inventories,
+input plan SHA-256 and differences; returns nonzero if outputs differ.
+Eight offline fixture tests passed. Byte equality alone does not establish
+that the builds were genuinely independent or that the declared inputs were
+used. Record clean Git tree and submodule identities, compiler/linker/Python
+and ROCm versions, build environment/container digest, exact commands and
+logs, dependency manifest hashes, generated binaries and native inspection
+results from each run. Store these in an independently authenticated
+provenance record, then sign the final release artifact and SBOM with the
+approved release identity. No signing key, release, attestation or native
+build was created in this stage.
+
+### Stage evidence and outstanding source review
+
+Local combined test command over the six newly authored files:
+`python -m unittest discover -s tests/c2o_offline -q`: **27 passed**.
+Python compileall of these tools/tests passed; exact Git blob hashes for
+all six source/test files matched the locally tested files before advancing
+the branch. The earlier 120 CPU passes are historical stage evidence, not
+a fresh whole-suite pass; the nine GPU cases remain pending.
+
+Re-reviewed the current GEMM dispatch, padding helper, actual-device
+eligibility and native wvSplitK launch source. Upstream's launch grid and
+shape selection consume the CU count, and C2O passes the process helper's
+count through to the padding/native path. The direct pad helper currently
+checks positivity, not agreement with actual device properties. Further
+work should verify device-specific CU selection, integer bounds of native
+launch/index arithmetic, and validate the full dispatcher on mixed devices,
+including native fallback, bias and misaligned offset views. This stage
+does not change kernel or tuning code or assert those issues have been
+closed. Existing native source references for Mamba/causal-conv1d and
+optional components also require explicit gfx90a build/qualification rather
+than inference from their upstream default architecture lists.
+
+The local runtime still cannot resolve PyPI, GitHub or repo.amd.com via
+DNS. Actual archive acquisition, reference dependency closure and patched
+setuptools build experiments, complete SBOM, independent native builds,
+advisory scan, actual GPU code-object and runtime ABI qualification remain
+open. GitHub returned zero runs for the integration branch during this
+stage; no remote CI success is claimed.

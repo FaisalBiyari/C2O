@@ -267,6 +267,19 @@ See [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) section 7 and
 [reference inputs](qualification/c2o_reference_inputs.json) for evidence,
 limitations and remaining gates. Remote CI is still unverified.
 
+## Native artifact, SBOM and reproducibility tooling — 2026-12-13
+
+Added read-only ELF/AMDGPU header inspection, a CycloneDX 1.6 incomplete
+Python-wheel SBOM generator and a byte-identity build-output comparison
+tool. The three tools and their tests passed 27 newly executed offline
+cases, including a real locally compiled host ELF. All six code/test blobs
+matched their locally tested identities. These tools provide scoped
+evidence only; no actual ROCm dependency wheels or binaries, complete SBOM,
+independent native builds, signed provenance, or GPU ABI/performance
+qualification were obtained. No kernel/tuning source was changed.
+See [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md) section 8 for commands,
+limitations and next source-audit targets. Remote CI remains unverified.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
