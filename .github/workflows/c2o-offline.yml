@@ -53,7 +53,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Verify host inspection and C++ test tools
-        run: command -v gcc g++ readelf
+        run: command -v gcc g++ readelf git
       - name: Run standard-library regression tests
         run: python3 -m unittest discover -s tests/c2o_offline -v
       - name: Check shell syntax and C2O Python syntax

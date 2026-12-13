@@ -18,9 +18,12 @@
 > now also changes native skinny-GEMM device selection, direct launch
 > contracts and persistent tail scheduling, so even a wheel
 > built from the unmodified pinned upstream commit is insufficient. Build the
-> exact candidate native sources and verify artifact provenance. Run
-> `python tools/c2o_runtime_preflight.py --devices 8` before native testing;
-> the preflight does not independently attest the native binary's source.
+> exact candidate native sources and verify artifact provenance. Before
+> native testing, approve the native manifest as described in
+> [C2O_SUPPLY_CHAIN.md](C2O_SUPPLY_CHAIN.md#14-approved-native-artifact-identity--2026-12-13),
+> set C2O_NATIVE_MANIFEST and C2O_NATIVE_MANIFEST_SHA256, then run
+> `python tools/c2o_runtime_preflight.py --devices 8`. The gate checks
+> approved bytes, not an independent source-to-binary attestation.
 
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.

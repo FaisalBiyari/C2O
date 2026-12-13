@@ -191,8 +191,9 @@ extensions or the Python runtime work with the old 2.13 stack: CMake's ROCm
 reference is PyTorch 2.14. Use a clean matched build, not a Python overlay on
 v0.33.0 binaries. For ROCm the pinned source docs use `python3 setup.py develop`
 and explicitly warn that `pip install .` is not the supported source path.
-If using precompiled artifacts instead, pin their exact upstream commit,
-variant and hashes; the presence of a matching wheel is not verified here.
+An unmodified upstream precompiled artifact is not sufficient for this
+candidate's native source changes. Build the exact candidate and approve
+its artifact identity and provenance before native execution.
 
 The reference installation also lists a specific Triton-kernels source pin
 (`3ef5021860f07f76820cce2e4c8e92d5e834bf39` in Dockerfile.rocm), which is distinct
@@ -203,16 +204,19 @@ defer the fix for GHSA-h35f-9h28-mq5c. Dependency closure acquisition, independe
 vulnerability screening and any version remediation remain open; do not
 unilaterally relax these constraints.
 
-A read-only environment gate is available:
+A read-only environment gate is available after independent native manifest
+approval (see C2O_SUPPLY_CHAIN.md section 14):
 
 ```sh
-python tools/c2o_runtime_preflight.py --devices 8
+python tools/c2o_runtime_preflight.py --devices 8 \
+    --native-manifest /approved/native.json \
+    --native-manifest-sha256 "$APPROVED_NATIVE_SHA256"
 ```
 
-It requires the exact reference package metadata, homogeneous visible gfx90a
-devices, source/native module origins within this checkout, and the expected
-operator schema and registration. It does not install anything or execute a
-kernel. In the available CPU environment it correctly returned exit 1, with
+It requires the exact reference package metadata, approved native identity,
+homogeneous visible gfx90a devices, source/native module origins within
+this checkout, and the expected operator schema and registration. It does
+not install anything or execute a kernel. In the available CPU environment it correctly returned exit 1, with
 five package/Python mismatches. A positive native preflight result has not
 been obtained; registration is not evidence of actual kernel execution,
 binary provenance, code-object coverage or numerical equivalence.
@@ -654,6 +658,85 @@ remaining upstream build/ABI and dependency-closure gates, and
 static performance opportunities. The candidate must not be promoted
 based on these scoped host tests.
 
+## Non-power-of-two GQA and approved native identity — 2026-12-13
+
+- `73c503b782b5970a7ee0fa97452debd296276c2f`: core, DiffKV and
+  INT4 Triton attention now mask residual dot-tile lanes when BLOCK_M
+  is not divisible by the number of query heads per KV head. For a
+  seven-head group and BLOCK_M=16, the final two lanes previously
+  belonged to the next query block and could duplicate its writes to
+  output and split-KV scratch. The shared helper assigns only
+  BLOCK_Q * num_queries_per_kv lanes to each block, keeping existing
+  tile choices and head mapping. The shared tile-loop bounds now use
+  BLOCK_Q-1 rather than the residual dot-tile position. Reject
+  nonintegral/zero query groups and inconsistent K/V/output head
+  counts before dispatch. Core and INT4 QQ-bias loads mask invalid
+  query rows and use logical column count rather than row stride.
+  QQ-bias must be a same-device 2D matrix covering max_seqlen_q with
+  contiguous columns and a nonoverlapping row stride.
+- `5a37cfc604e06140460630088f6705d435daddf2`: add
+  tools/c2o_native_identity.py with unapproved draft inventory and
+  separately approved manifest verification. Bind the manifest to the
+  actual checkout commit/tree and a declared externally reviewed
+  build-provenance record digest. Check tracked checkout cleanliness
+  and Git index flags, and exact regular native file membership,
+  size and SHA-256 within vllm/. Include ELF executables, extension
+  libraries, versioned shared libraries and known code-object suffixes;
+  reject symlinks and special files. Resolve mandatory extension paths
+  through the standard extension loader without importing them.
+- `73270d5b2842fe28d6847f73dbbd4a0b49958135`: require native identity
+  approval before the runtime preflight imports torch or vLLM.
+  Preserve reference package and gfx90a device checks. Require the
+  resolved _C_stable_libtorch, _moe_C_stable_libtorch and _rocm_C
+  extension origins to match the approved paths after import. The
+  existing foreground launchers inherit this gate; their --check mode
+  remains launch-policy-only.
+- `602f1a19dc26da2cea8109bd2aa4bcd17995639d`: eight deferred gfx90a
+  numerical cases for group sizes 3 and 7, two KV groups, FP16/BF16,
+  seven query tokens crossing block boundaries, core and asymmetric
+  DiffKV heads. Compare 2D, 16 and 256 segments with a float32 CPU
+  oracle, record actual kernel launch selection, and cover padded
+  logical QQ-bias rows in core attention.
+
+### Local evidence and remaining qualification
+
+77 new targeted CPU/host cases passed: 53 GQA and QQ-bias layout tests
+(actual extracted helper arithmetic and masked-load test doubles with
+CPU tensors; real host layout validation), 20 native identity tests
+using temporary Git repositories and synthetic binary fixtures, and
+four preflight approval-order/origin tests using simulated GPU imports.
+The existing 13 runtime preflight cases also passed again. Combined
+targeted totals: 90 passes and eight GPU skips. The new GPU file
+collected successfully; no actual GPU execution occurred. The tested
+Python source/test blobs matched the committed Git blob IDs, and the
+two extracted Triton helper bodies matched the local source fingerprints
+(FNV-1a-64 f5e845e551cf7711 and 8bfda3b1ea9bfd3d). Local compileall
+passed on the reconstructed helper/test files; no full vLLM module
+import, full source-tree syntax/lint run or Triton/HIP compilation was
+performed. Earlier regression totals are historical evidence.
+
+The native identity manifest is mandatory for real launcher/preflight
+execution. See C2O_SUPPLY_CHAIN.md section 14 for the operator procedure.
+It enforces independently approved bytes in a trusted, quiescent
+checkout; it is not a signature, verified build attestation, a complete
+runtime filesystem or dynamic-loader closure check. The provenance digest
+is a binding to an externally reviewed record, not a claim that the
+verifier read or authenticated that record. It does not certify untracked
+generated Python, third-party libraries, system/driver code, JIT caches
+or protect against a concurrent writer after the check. Use a trusted
+interpreter, Git executable/configuration, approved runtime environment
+and immutable checkout/manifest during launch and serving. A genuine
+candidate native build, reviewed provenance and separate owner approval
+are still required. Do not use a newly generated local digest as a
+substitute for independent approval.
+
+Qualify GQA multi-block numerics, INT4/FP8 cache paths, QQ-bias callers,
+tensor-descriptor and graph replay behavior with the exact compiler;
+measure host and kernel overhead. The eight new GPU cases do not test
+INT4 directly. Distributed graph ownership and collective ordering,
+dependency closure, native compilation, complete provenance, external
+CI and performance remain open. No promotion or release is implied.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
@@ -666,7 +749,7 @@ based on these scoped host tests.
    fallbacks and the direct operator contracts; execute the new direct
    native test suite with an isolated watchdog for the fragmented
    large-K case. Compare numerics and performance against upstream.
-4. Run the new 12-case gfx90a attention qualification suite and the
+4. Run the 12-case gfx90a attention and eight-case GQA qualification suites and the
    upstream attention tests, verify 16/256 segment A/B, 2D prefill and
    3D speculative verification, partial page and sliding-window
    boundaries, batch-invariant/quantized-KV paths, scratch reuse and
@@ -674,7 +757,8 @@ based on these scoped host tests.
 5. Build the exact corrected candidate against the pinned reference
    ROCm/PyTorch/Triton/native extension ABI. Do not reuse v0.33.0 or
    unmodified upstream native binaries; the candidate has C++ changes.
-   Verify build provenance and artifact identity independently of preflight.
+   Review build provenance independently, approve the native identity manifest,
+   and enforce it through preflight. Verify complete runtime/ABI closure separately.
 6. Validate the new server CLI and launcher flags, TunableOp fingerprint,
    collective/NCCL settings and both historical TP8 production profiles
    on MI250. Benchmarks in FORK.md are historical, not candidate results.

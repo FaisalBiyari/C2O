@@ -161,7 +161,9 @@ Examples after native build and model preparation:
 ```sh
 MODEL=/path/to/local/model ./examples/serve-tp8-mtp2.sh --check
 MODEL=/path/to/local/model ./examples/serve-tp8-nomtp-c3.sh --check
-# For hardware qualification only, after successful native preflight:
+# For hardware qualification only, with independently approved identity:
+export C2O_NATIVE_MANIFEST=/approved/native.json
+export C2O_NATIVE_MANIFEST_SHA256="$APPROVED_NATIVE_SHA256"
 MODEL=/path/to/local/model ./examples/serve-tp8-mtp2.sh
 MODEL=/path/to/local/model C2O_EXPERIMENTAL_TUNING=1 ./examples/serve-tp8-nomtp-c3.sh
 ```
@@ -582,3 +584,63 @@ and checks their Python syntax; remote execution remains unverified.
 Actual wheelhouse acquisition, patched build-dependency testing,
 native ABI and source-to-binary provenance, complete SBOM and
 advisory-screening gates remain open.
+
+## 14. Approved native artifact identity — 2026-12-13
+
+The candidate native preflight now requires a separately approved
+manifest. The operator must first build the exact candidate, independently
+inspect and verify its native files, complete the build record and record
+its digest. The record should contain the clean commit/tree, dependency
+and recipe digests, compiler/ROCm/PyTorch/Triton identities, build
+commands/logs and artifact inspection results. Use separate clean builds
+and compare outputs where feasible. The following creates a **draft**, not
+an approval or verified attestation:
+
+```sh
+# From the exact clean, built candidate checkout:
+python tools/c2o_native_identity.py draft \
+    --provenance-sha256 "$REVIEWED_BUILD_RECORD_SHA256" \
+    > /review/native.draft.json
+```
+
+Review the draft against independently verified build artifacts and source
+provenance. An authorized owner/release reviewer approves the exact
+manifest bytes and communicates their SHA-256 separately over a trusted
+channel. Install that approved manifest in an operator-controlled location
+outside the checkout. Do not derive the expected approval hash from the
+local manifest at launch, or approve an inventory merely because the
+draft command succeeded.
+
+```sh
+# The expected digest must come from the independent approval:
+export C2O_NATIVE_MANIFEST=/approved/native.json
+export C2O_NATIVE_MANIFEST_SHA256="$APPROVED_NATIVE_SHA256"
+python tools/c2o_native_identity.py verify "$C2O_NATIVE_MANIFEST" \
+    --sha256 "$C2O_NATIVE_MANIFEST_SHA256"
+python tools/c2o_runtime_preflight.py --devices 8
+# Only on the qualification host after the other gates:
+MODEL=/path/to/local/model ./examples/serve-tp8-mtp2.sh
+```
+
+The version-1 manifest binds the exact Git commit and tree, reviewed
+build-record SHA-256 and exact native file inventory under vllm/. The
+verifier checks regular files, membership, sizes, SHA-256, Git tracked
+cleanliness/index flags and required extension resolution without
+importing native code. Runtime preflight additionally checks actual
+loaded extension origins and operator registration. The digest of the
+external build record is declarative here; the operator must separately
+verify and authenticate that record. This is not a full signed
+attestation or proof that a specific compiler built the observed files.
+The tool assumes a trusted, immutable/quiescent checkout, interpreter,
+Git configuration and runtime environment. It does not cover all
+untracked Python, runtime-generated code, external dependency/system
+libraries or post-check mutation. Verify those independently. No actual
+reference native manifest has been approved or generated in this CPU-only
+stage.
+
+20 native identity fixture tests and four preflight integration tests
+passed; all 13 previous runtime preflight tests also passed. The GQA
+stage adds 53 targeted CPU cases and eight deferred GPU cases.
+The exact local source/test blobs were checked; the actual ROCm build,
+Triton compilation, external provenance approval, full dependency and
+ABI closure, vulnerability screening and remote CI remain open.
