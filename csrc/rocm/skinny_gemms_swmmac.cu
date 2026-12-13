@@ -8,7 +8,6 @@ torch::stable::Tensor swmmacGEMM(
     const torch::stable::Tensor& in_a, const torch::stable::Tensor& in_b,
     const std::optional<torch::stable::Tensor>& in_bias,
     const int64_t logical_M, const int64_t CuCount) {
-  STD_TORCH_CHECK(on_gfx120x(), "swmmacGEMM is only supported on GFX120x");
   STD_TORCH_CHECK(in_a.is_cuda() && in_b.is_cuda(),
                   "swmmacGEMM inputs must be CUDA tensors");
   STD_TORCH_CHECK(
@@ -21,6 +20,9 @@ torch::stable::Tensor swmmacGEMM(
   STD_TORCH_CHECK(in_a.dim() == 2, "A must be a 2D tensor");
   STD_TORCH_CHECK(in_a.device() == in_b.device(),
                   "A and B must be on the same device");
+  const torch::stable::accelerator::DeviceGuard device_guard(
+      in_a.get_device_index());
+  STD_TORCH_CHECK(on_gfx120x(), "swmmacGEMM is only supported on GFX120x");
   STD_TORCH_CHECK(in_a.is_contiguous(), "A must be contiguous");
   STD_TORCH_CHECK(in_b.is_contiguous(), "B must be contiguous");
 
@@ -94,8 +96,6 @@ torch::stable::Tensor swmmacGEMM(
   const bool splitk_is_profitable = total_num_kblocks >= 64;
   const bool use_splitk = regular_is_underfilled && splitk_is_profitable;
 
-  const torch::stable::accelerator::DeviceGuard device_guard(
-      in_a.get_device_index());
   const cudaStream_t stream = get_current_cuda_stream(in_a.get_device_index());
 
 #define VLLM_LAUNCH_SWMMAC_REGULAR(_N, _HAS_BIAS, _ALIGNED)                    \

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include "core/cuda_compat.h"
@@ -74,86 +75,54 @@
 // launchers has something to call.
 #define UNREACHABLE_CODE __builtin_trap()
 
-// The helpers below keep function-local statics (device properties); because
-// they are inline, the C++ rules make that one object for the whole program
-// instead of one per translation unit, which is what the callers want.
+// Resolve properties for the guarded current device. get_device_prop() already
+// caches immutable properties by device index; never cache the first device's
+// architecture or LDS size for the whole process. A view avoids string copies.
 inline int get_lds_size() {
-  static const int result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx95") == std::string::npos ? 64 * 1024
-                                                          : 160 * 1024;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx95") == std::string_view::npos ? 64 * 1024
+                                                               : 160 * 1024;
 }
 
 inline bool on_gfx1x() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx11") != std::string::npos ||
-           device_arch.find("gfx12") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx11") != std::string_view::npos ||
+         device_arch.find("gfx12") != std::string_view::npos;
 }
 
 inline bool on_gfx12() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx12") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx12") != std::string_view::npos;
 }
 
 inline bool on_gfx117x() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx1170") != std::string::npos ||
-           device_arch.find("gfx1171") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx1170") != std::string_view::npos ||
+         device_arch.find("gfx1171") != std::string_view::npos;
 }
 
 inline bool on_gfx120x() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx1200") != std::string::npos ||
-           device_arch.find("gfx1201") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx1200") != std::string_view::npos ||
+         device_arch.find("gfx1201") != std::string_view::npos;
 }
 
 inline bool on_gfx1151() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx1151") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx1151") != std::string_view::npos;
 }
 
 // gfx1150, gfx1152 and gfx1153: 1024 VGPRs a lane and a 128-bit memory bus.
 inline bool on_gfx1150_class() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx1150") != std::string::npos ||
-           device_arch.find("gfx1152") != std::string::npos ||
-           device_arch.find("gfx1153") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx1150") != std::string_view::npos ||
+         device_arch.find("gfx1152") != std::string_view::npos ||
+         device_arch.find("gfx1153") != std::string_view::npos;
 }
 
 inline bool on_gfx950() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    const std::string device_arch = dprops->gcnArchName;
-    return device_arch.find("gfx950") != std::string::npos;
-  }();
-  return result;
+  const std::string_view device_arch = get_device_prop()->gcnArchName;
+  return device_arch.find("gfx950") != std::string_view::npos;
 }
 template <typename T>
 struct scalar {};
