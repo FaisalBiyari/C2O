@@ -46,6 +46,17 @@ def apply_softcap(S, x):
 
 
 @triton.jit
+def map_query_rows(offs_m, q_block_local_idx, cur_batch_query_len,
+                   BLOCK_Q: tl.constexpr, num_queries_per_kv: tl.constexpr):
+    """Mask residual dot-tile rows that belong to the next query block."""
+    query_pos = q_block_local_idx * BLOCK_Q + offs_m // num_queries_per_kv
+    valid = (offs_m < BLOCK_Q * num_queries_per_kv) & (
+        query_pos < cur_batch_query_len
+    )
+    return query_pos, valid
+
+
+@triton.jit
 def resolve_seq_and_query_len(
     query_start_len_ptr,
     seq_lens_ptr,
@@ -262,7 +273,7 @@ def compute_tile_loop_bounds(
     max_seq_prefix_len = (
         context_len
         + q_block_local_idx * BLOCK_Q
-        + (BLOCK_M - 1) // num_queries_per_kv
+        + (BLOCK_Q - 1)
         + 1
     )
     if USE_MM_PREFIX or USE_R_SWA or USE_PER_SEQ_CAUSAL or (not USE_CAUSAL):
@@ -291,7 +302,7 @@ def compute_tile_loop_bounds(
         # Query rows covered by this Q-block
         qpos_lo = q_block_local_idx * BLOCK_Q
         qpos_hi = tl.minimum(
-            qpos_lo + (BLOCK_M - 1) // num_queries_per_kv,
+            qpos_lo + (BLOCK_Q - 1),
             cur_batch_query_len - 1,
         )
         # For sliding window, each query position q can only attend to
@@ -519,14 +530,15 @@ def load_qq_bias_tile(
     qq_bias_row_ptrs,
     seq_offset,
     context_len,
-    qq_bias_stride_0,
+    qq_bias_cols,
+    query_mask,
 ):
-    """Load the qq-bias slice for keys that correspond to query rows."""
+    """Load the qq-bias slice only for real query rows and columns."""
     key_rel_pos = seq_offset - context_len
-    is_query_key = key_rel_pos >= 0 and key_rel_pos < qq_bias_stride_0
+    is_query_key = (key_rel_pos >= 0) & (key_rel_pos < qq_bias_cols)
     return tl.load(
         qq_bias_row_ptrs + key_rel_pos[None, :],
-        mask=is_query_key[None, :],
+        mask=query_mask[:, None] & is_query_key[None, :],
         other=0.0,
     )
 

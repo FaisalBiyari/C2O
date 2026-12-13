@@ -17,6 +17,7 @@ from typing import Any
 import torch
 
 from vllm.c2o_attention import split_k_scratch_compatible
+from vllm.c2o_attention_layout import gqa_group_size, validate_qq_bias
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.utils.math_utils import largest_power_of_2_divisor
@@ -27,6 +28,7 @@ from vllm.v1.attention.ops.triton_attention_helpers import (
     compute_tile_loop_bounds,
     init_softmax_M,
     load_physical_blocks,
+    map_query_rows,
     load_qq_bias_tile,
     resolve_seq_and_query_len,
     softmax_step,
@@ -311,6 +313,7 @@ def _attn_packed(
     output_stride_0: tl.int64,
     output_stride_1: tl.int64,
     qq_bias_stride_0: tl.int64,
+    qq_bias_cols: tl.int64,
     BLOCK_SIZE: tl.constexpr,
     TILE_SIZE: tl.constexpr,
     HEAD_SIZE: tl.constexpr,
@@ -397,12 +400,13 @@ def _attn_packed(
 
     offs_m = tl.arange(0, BLOCK_M)
     offs_t = tl.arange(0, TILE_SIZE)
-    query_pos = q_block_local_idx * BLOCK_Q + offs_m // num_queries_per_kv
+    query_pos, query_mask_0 = map_query_rows(
+        offs_m, q_block_local_idx, cur_batch_query_len, BLOCK_Q, num_queries_per_kv
+    )
 
     query_offset_0 = cur_batch_in_all_start_index + query_pos
     query_offset_1 = kv_head_idx * num_queries_per_kv + offs_m % num_queries_per_kv
 
-    query_mask_0 = tl.where(query_pos < cur_batch_query_len, 1, 0).to(tl.int1)
     query_mask_1 = tl.where(query_offset_1 < num_query_heads, 1, 0).to(tl.int1)
 
     # Split-Q prologue: PACKING_FACTOR interleaved streams of Q.
@@ -571,7 +575,7 @@ def _attn_packed(
 
         if USE_QQ_BIAS:
             S += load_qq_bias_tile(
-                qq_bias_row_ptrs, seq_offset, context_len, qq_bias_stride_0
+                qq_bias_row_ptrs, seq_offset, context_len, qq_bias_cols, query_mask_0
             )
 
         M, L, P, alpha = softmax_step(S, M, L)
@@ -701,7 +705,10 @@ def _launch_packed_attn(
     num_seqs = len(seqused_k)
     num_query_heads = q.shape[1]
     num_kv_heads = k_cache.shape[2]
-    num_queries_per_kv = num_query_heads // num_kv_heads
+    num_queries_per_kv = gqa_group_size(
+        num_query_heads, num_kv_heads, v_cache.shape[2], out.shape[1]
+    )
+    validate_qq_bias(qq_bias, max_seqlen_q, q.device)
     head_size = q.shape[2]
 
     BLOCK_M = (
@@ -779,6 +786,7 @@ def _launch_packed_attn(
         output_stride_0=out.stride(0),
         output_stride_1=out.stride(1),
         qq_bias_stride_0=qq_bias.stride(0) if qq_bias is not None else 0,
+        qq_bias_cols=qq_bias.shape[1] if qq_bias is not None else 0,
         BLOCK_SIZE=block_size,
         TILE_SIZE=tile_size,
         HEAD_SIZE=head_size,
