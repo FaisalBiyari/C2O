@@ -137,6 +137,7 @@ def test_direct_helpers_reject_cpu(modules):
 def test_padding_owns_scratch_and_discards_extra_rows(modules, monkeypatch, rows, dtype):
     pad = modules.pad_gemm
     monkeypatch.setattr(pad, "c2o_gemm_eligible", lambda x, w: True)
+    monkeypatch.setattr(pad, "c2o_native_cu_count_matches", lambda device, count: count == 104)
     buffers = []
 
     def linear(buf, weight, bias):
@@ -165,6 +166,8 @@ def test_padding_owns_scratch_and_discards_extra_rows(modules, monkeypatch, rows
     assert len(buffers) == 2 and buffers[0].data_ptr() != buffers[1].data_ptr()
     assert pad.pad_gemm_fast_path(x, w, torch.ones(12, dtype=dtype), 104) is None
     assert pad.pad_gemm_fast_path(x, w, None, 0) is None
+    if rows == 3:
+        assert pad.pad_gemm_fast_path(x, w, None, 110) is None
     assert len(buffers) == 2
 
 

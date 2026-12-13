@@ -34,7 +34,11 @@ import os
 import torch
 import torch.nn.functional as F
 
-from vllm.model_executor.c2o_gemm_utils import c2o_gemm_eligible
+from vllm.model_executor.c2o_gemm_utils import (
+    c2o_gemm_eligible,
+    c2o_native_cu_count_matches,
+    c2o_valid_cu_count,
+)
 
 _ENABLED = os.environ.get("C2O_PAD_GEMM", "0") == "1"
 
@@ -62,7 +66,8 @@ def pad_gemm_fast_path(x, weight, bias, cu_count):
         target is None
         or k % 8
         or not (out_features == 1 or out_features > 8)
-        or cu_count <= 0
+        or not c2o_valid_cu_count(cu_count)
+        or (target <= 5 and not c2o_native_cu_count_matches(x.device, cu_count))
         or max(target * k, target * out_features) >= 2**31
     ):
         return None

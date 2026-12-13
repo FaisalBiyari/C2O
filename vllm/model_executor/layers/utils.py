@@ -495,22 +495,20 @@ def rocm_unquantized_gemm_impl(
         on_rdna4,
     )
 
-    # Native CDNA2 vector loads require 16-byte alignment, including for
-    # contiguous offset views. Declining only the C2O path would still enter
-    # the upstream skinny kernel, so explicitly use generic GEMM instead.
+    # CDNA2 native kernels narrow dimensions to int32, load vectors and
+    # index bias by modulo. An unsupported operand must not re-enter an
+    # upstream native skinny path after the C2O helper declines it.
     from vllm.c2o_device import c2o_is_gfx90a
-    from vllm.model_executor.c2o_gemm_utils import c2o_aligned, c2o_gemm_eligible
+    from vllm.model_executor.c2o_gemm_utils import (
+        c2o_native_skinny_eligible,
+        c2o_valid_cu_count,
+    )
 
-    actual_gfx90a = c2o_is_gfx90a(x.device, require_current=True)
-    if (
-        actual_gfx90a
-        and x.device == weight.device
-        and x.dtype in (torch.float16, torch.bfloat16)
-        and not c2o_aligned(x, weight)
-    ):
+    actual_gfx90a = c2o_is_gfx90a(x.device)
+    if actual_gfx90a and not c2o_native_skinny_eligible(x, weight, bias):
         return torch.nn.functional.linear(x, weight, bias)
 
-    c2o_eligible = actual_gfx90a and bias is None and c2o_gemm_eligible(x, weight)
+    c2o_eligible = actual_gfx90a and bias is None
     if c2o_eligible:
         from vllm.model_executor.c2o_gemv import gemv_fast_path
 
@@ -523,7 +521,12 @@ def rocm_unquantized_gemm_impl(
     m = weight.shape[0]
     k = weight.shape[1]
 
-    cu_count = num_compute_units()
+    # The upstream helper defaults to device 0; use the operand's device.
+    if x.device.index is None:
+        return torch.nn.functional.linear(x, weight, bias)
+    cu_count = num_compute_units(x.device.index)
+    if actual_gfx90a and not c2o_valid_cu_count(cu_count):
+        return torch.nn.functional.linear(x, weight, bias)
 
     _, fits_wvsplitkrc = wvsplitkrc_dispatch(n, k, m, cu_count)
 
@@ -540,6 +543,7 @@ def rocm_unquantized_gemm_impl(
 
     use_skinny_reduce_counting = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM
+        and not actual_gfx90a
         and on_gfx950()
         and x.dtype in [torch.float16, torch.bfloat16]
         and x.dim() == 2
@@ -565,6 +569,7 @@ def rocm_unquantized_gemm_impl(
 
     use_skinny_n5to8 = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM
+        and not actual_gfx90a
         and on_rdna4()
         and x.dtype in [torch.float16, torch.bfloat16]
         and x.dtype == weight.dtype
@@ -582,7 +587,7 @@ def rocm_unquantized_gemm_impl(
 
     skinny_gemm_enabled = (
         envs.VLLM_ROCM_USE_SKINNY_GEMM
-        and (on_gfx9() or on_gfx1x())
+        and (actual_gfx90a or on_gfx9() or on_gfx1x())
         # build (gfx9/gfx11 ISA); fall back to torch GEMM there.
         # TODO GFX1250: Include once skinny GEMM is supported on gfx1250
         and x.dtype in [torch.float16, torch.bfloat16]

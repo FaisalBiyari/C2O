@@ -38,3 +38,33 @@ def c2o_gemm_eligible(
         return False
     # Contiguous offset views may still have unaligned base pointers.
     return c2o_is_gfx90a(x.device, require_current=True) and c2o_aligned(x, weight)
+
+
+def c2o_native_skinny_eligible(
+    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None
+) -> bool:
+    """Conservative CDNA2 native contract, including bias broadcast semantics."""
+    if not c2o_gemm_eligible(x, weight) or x.shape[1] % 8:
+        return False
+    # Native wvSplitK indexes bias by modulo rather than checking broadcast
+    # compatibility. Use generic linear for all but ordinary vector bias.
+    return bias is None or (
+        bias.device == x.device
+        and bias.dtype == x.dtype
+        and bias.dim() == 1
+        and bias.shape[0] in (1, weight.shape[0])
+        and bias.is_contiguous()
+    )
+
+
+def c2o_valid_cu_count(count: int) -> bool:
+    """Bound the signed native stride and the mindiv numerator."""
+    return type(count) is int and 0 < count <= (2**31 - 1) // 128
+
+
+def c2o_native_cu_count_matches(device: torch.device, count: int) -> bool:
+    if not c2o_valid_cu_count(count) or device.type != "cuda" or device.index is None:
+        return False
+    from vllm.utils.platform_utils import num_compute_units
+
+    return count == num_compute_units(device.index)
