@@ -14,9 +14,15 @@ def _is_gfx90a(device_index: int) -> bool:
     return isinstance(arch, str) and arch.split(":", 1)[0] == "gfx90a"
 
 
-def c2o_is_gfx90a(device: torch.device, *, require_current: bool = False) -> bool:
-    if torch.version.hip is None or device.type != "cuda" or device.index is None:
+def c2o_is_gfx90a(device: torch.device | str, *, require_current: bool = False) -> bool:
+    if torch.version.hip is None:
         return False
-    if require_current and device.index != torch.accelerator.current_device_index():
+    device = torch.device(device)
+    if device.type != "cuda":
         return False
-    return _is_gfx90a(device.index)
+    index = device.index
+    if index is None:
+        index = torch.accelerator.current_device_index()
+    elif require_current and index != torch.accelerator.current_device_index():
+        return False
+    return _is_gfx90a(index)

@@ -27,6 +27,7 @@ from typing import Any
 import torch
 
 import vllm.envs as envs
+from vllm.c2o_attention import split_k_scratch_compatible
 from vllm.triton_utils import tl, triton
 from vllm.v1.attention.ops.triton_attention_helpers import (
     apply_alibi_to_score,
@@ -481,6 +482,13 @@ def unified_attention_diffkv(
         or num_seqs > seq_threshold_3D
         or is_batch_invariant
     )
+
+    if use_3d:
+        use_3d = split_k_scratch_compatible(
+            q, k, v, out,
+            softmax_segm_output, softmax_segm_max, softmax_segm_expsum,
+            num_par_softmax_segments, triton.next_power_of_2(head_size_v),
+        )
 
     spec_tile: int | None = None
     if use_3d and spec_3d and _SPEC_3D_BLOCK_M > BLOCK_M:

@@ -99,6 +99,9 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
     # Step-dependent fields reference persistent input buffers directly.
     supports_draft_decode_metadata_update = True
 
+    def _scratch_head_size_padded(self) -> int:
+        return next_power_of_2(self.headdim)
+
     def __init__(
         self,
         kv_cache_spec: AttentionSpec,
@@ -182,7 +185,7 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
                 self.max_seqs_64_segments = (
                     2 * current_platform.num_compute_units() - 1
                 ) // (NUM_PAR_SOFTMAX_SEGMENTS * self.num_heads_kv)
-        headdim_padded = next_power_of_2(self.headdim)
+        headdim_padded = self._scratch_head_size_padded()
         max_query_len_3d = 1
         speculative_config = vllm_config.speculative_config
         # The INT4 launcher runs multi-query batches in 2D only.

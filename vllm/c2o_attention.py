@@ -25,11 +25,14 @@ def split_k_scratch_compatible(
         q.ndim != 3
         or q.shape[0] <= 0
         or q.shape[1] <= 0
+        or out.ndim != 3
+        or out.shape[:2] != q.shape[:2]
+        or out.shape[2] <= 0
         or type(segments) is not int
         or segments <= 0
         or segments > 1024
         or segments & (segments - 1)
-        or padded_head_size < q.shape[2]
+        or padded_head_size < out.shape[2]
         or padded_head_size <= 0
         or padded_head_size & (padded_head_size - 1)
         # Triton's reducer forms a [segments, padded_head_size] tensor.

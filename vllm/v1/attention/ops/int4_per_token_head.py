@@ -16,6 +16,7 @@ from typing import Any
 
 import torch
 
+from vllm.c2o_attention import split_k_scratch_compatible
 from vllm.platforms import current_platform
 from vllm.triton_utils import tl, triton
 from vllm.utils.math_utils import largest_power_of_2_divisor
@@ -726,6 +727,13 @@ def _launch_packed_attn(
         or num_seqs > seq_threshold_3D
         or is_batch_invariant
     )
+
+    if use_3d:
+        use_3d = split_k_scratch_compatible(
+            q, k_cache, v_cache, out,
+            softmax_segm_output, softmax_segm_max, softmax_segm_expsum,
+            num_par_softmax_segments, triton.next_power_of_2(head_size),
+        )
 
     # 3D never reads ``output_ptr`` and 2D never reads the segm tensors,
     # but Triton needs a non-null pointer everywhere; reuse ``out`` as

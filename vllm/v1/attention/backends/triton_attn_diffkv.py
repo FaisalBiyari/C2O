@@ -11,7 +11,6 @@ from typing import ClassVar
 
 import torch
 
-from vllm.config import VllmConfig
 from vllm.config.cache import CacheDType
 from vllm.utils.math_utils import next_power_of_2
 from vllm.v1.attention.backend import AttentionLayer, AttentionType
@@ -27,39 +26,14 @@ from vllm.v1.attention.ops.triton_reshape_and_cache_flash import (
 from vllm.v1.attention.ops.triton_unified_attention_diffkv import (
     unified_attention_diffkv,
 )
-from vllm.v1.kv_cache_interface import AttentionSpec, is_quantized_kv_cache
+from vllm.v1.kv_cache_interface import is_quantized_kv_cache
 
 
 class TritonAttentionDiffKVMetadataBuilder(TritonAttentionMetadataBuilder):
-    """Override the parent's softmax buffer last-dim to head_size_v.
+    """Size and budget the parent's scratch using the V head dimension."""
 
-    The parent allocates `softmax_segm_output` with last-dim sized to
-    `next_power_of_2(head_size)` (== Q/K head size).  For DiffKV the
-    accumulator and per-segment partial outputs are V-shaped, so we
-    re-allocate with `next_power_of_2(head_size_v)` instead.
-    """
-
-    def __init__(
-        self,
-        kv_cache_spec: AttentionSpec,
-        layer_names: list[str],
-        vllm_config: VllmConfig,
-        device: torch.device,
-    ):
-        super().__init__(kv_cache_spec, layer_names, vllm_config, device)
-
-        head_size_v = TritonAttentionDiffKVBackend.head_size_v
-        head_size_v_padded = next_power_of_2(head_size_v)
-        self.softmax_segm_output = torch.empty(
-            (
-                self.softmax_segm_max.shape[0],
-                self.num_heads_q,
-                self.num_par_softmax_segments,
-                head_size_v_padded,
-            ),
-            dtype=torch.float32,
-            device=device,
-        )
+    def _scratch_head_size_padded(self) -> int:
+        return next_power_of_2(TritonAttentionDiffKVBackend.head_size_v)
 
 
 class TritonAttentionDiffKVBackend(TritonAttentionBackend):

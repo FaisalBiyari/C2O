@@ -89,3 +89,21 @@ def test_disjoint_scratch_arena_views():
                  arena[p:p + m].view_as(maximum),
                  arena[p + m:].view_as(expsum)]
     assert policy.split_k_scratch_compatible(*args)
+
+
+@pytest.mark.parametrize("value_head_size,pad", [(24, 32), (96, 128), (128, 128)])
+def test_diffkv_layout_uses_value_not_query_head_size(value_head_size, pad):
+    args = tensors()
+    q, _, _, _, _, maximum, _, _, _ = args
+    args[2] = torch.empty((2, 16, 1, value_head_size), dtype=q.dtype)
+    args[3] = torch.empty((3, 2, value_head_size), dtype=q.dtype)
+    args[4] = torch.empty((*maximum.shape, pad))
+    args[8] = pad
+    assert policy.split_k_scratch_compatible(*args)
+
+
+def test_mismatched_output_token_or_head_count():
+    for shape in ((2, 2, 48), (3, 1, 48)):
+        args = tensors()
+        args[3] = torch.empty(shape, dtype=args[0].dtype)
+        assert not policy.split_k_scratch_compatible(*args)
