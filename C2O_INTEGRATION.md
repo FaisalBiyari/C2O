@@ -331,6 +331,85 @@ as a whole is not certified. The source-only and mocked CPU evidence
 does not qualify gfx90a GPU numerics, graph replay, DP agreement or
 performance.
 
+## Direct native operator contracts and persistent tail scheduling — 2026-12-13
+
+- `f01bec3c9e114450469d8da33e959390e7b64699`: add the standalone
+  `csrc/rocm/skinny_gemms_contract.h` geometry helpers and use them in
+  direct wvSplitK and LLMM1 launchers. Validate CUDA/HIP device agreement,
+  ranks before size access, compatible K, supported dtype, row strides,
+  positive dimensions, aligned vectors, signed-int32 indexing/product
+  bounds, positive grid dimensions and the selected device's grid/thread
+  limits. wvSplitK accepts supported padded weight row strides and positive
+  tuning grids within the validated bounds; the separate C2O padding
+  helper still requires the actual CU count. Explicit bias tensors must
+  match device/dtype and broadcast to the output with contiguous rank-one
+  or rank-two layout. An empty bias tensor is no longer an implicit
+  substitute for None in these direct calls.
+- LLMM1 accepts only rows_per_block in {2,4,8,16}, complete output row
+  groups and at most 16 reduction waves. Compute its full-wave block size
+  from the guarded device's properties, not the prior host-global warp
+  query. Retain the 8192-element K limit on wave64, with a 4096-element
+  limit on wave32; the Python dispatch also avoids the old wider RDNA
+  LLMM1 launch where its platform predicate identifies wave32. Idle lanes
+  contribute zero without evaluating uninitialized multiply-add inputs.
+  The existing arithmetic for active lanes is unchanged.
+- `6a583ee7b25d11973e9dce5589ccced64566ed3`: remove the backwards
+  adjustment of the persistent logical output tile index in the fragmented
+  hf and hf_big variants. Keep the existing clamped weight loads and mask
+  final stores by m+y<M. In the CPU schedule model, M=481, tile=2,
+  16 active waves and grid=1 gives 16 versus 17 iterations in the old
+  large-K loop; the corrected model gives 16 for every active wave.
+  Representative enumeration checks exact once-only output coverage and
+  equal active-wave loop counts. This is a scheduling model, not evidence
+  that every GPU barrier, inactive-wave behavior or kernel memory access
+  is qualified. No tuning table or tile-choice policy was changed.
+- `6a444a4b6c0e814ec6231ac400b404cfc0784f93`: add 23 deferred direct
+  gfx90a test cases covering FP16/BF16 numerical checks with exactly
+  representable small operands, invalid inputs and launch geometries,
+  idle lanes, full-wave reduction limit and the fragmented large-K
+  single-workgroup case.
+
+### Actual evidence and limitations
+
+Four new offline unittest cases passed (one standalone C++17 compile/run
+with -Wall -Wextra -Werror and undefined-behavior sanitization, and three
+CPU schedule-model cases). The C++ geometry helper and all three new test
+files match their locally tested Git blob identities. The GPU test file
+also passed syntax compilation and pytest collection, with all 23 tests
+skipped in the CPU-only environment. Remote structural checks confirmed
+rank validation before size access, device guards before property lookup,
+geometry checks before output allocation, the idle-lane arithmetic guard
+and four masked stores with the existing two clamped weight load sites.
+The selected per-tile checks are evaluated before launching, after output
+allocation. No complete HIP translation unit was compiled and no native
+GPU operator ran. Earlier cumulative CPU regression evidence was not
+rerun in this stage.
+
+After a clean candidate native build, run the new direct tests alongside
+the existing workspace and upstream tests. Run the fragmented large-K
+case in a separate process on an isolated qualification GPU with an
+external timeout/watchdog; a timed-out GPU kernel can require device
+recovery, so do not use the production service. Record FP16/BF16 results
+and actual backend selection; extend random-input tolerances, graph replay,
+multi-stream and multi-device qualification. For example, on the qualified
+test host (not in this CPU-only session):
+
+```sh
+python -m pytest -q tests/c2o_gpu/test_direct_native_contract_gpu.py -k 'not fragmented_single_workgroup'
+timeout --signal=TERM --kill-after=30s 180s python -m pytest -q tests/c2o_gpu/test_direct_native_contract_gpu.py -k fragmented_single_workgroup
+```
+
+These changes deliberately reject previously unchecked direct geometries
+and bias layouts rather than attempting unsafe execution. Remaining
+qualification includes the wider native operator family (quantized
+wvSplitK, wvSplitKrc, SWMMAC and collectives), architecture-specific
+kernel coverage, inactive-wave/LDS barrier behavior, direct error
+handling, attention scratch/reduction bounds and performance. Wave32
+fallbacks and stricter direct contracts need upstream compatibility
+testing, including existing benchmark callers. Do not characterize the
+whole native ABI as hardened or measured. A fresh native build of the
+exact candidate remains mandatory.
+
 ## Qualification gates (all pending unless separately evidenced)
 
 1. Validate the exact upstream tree and all retained C2O blobs; run syntax,
@@ -339,8 +418,10 @@ performance.
    CPU host-wrapper tests passed. Execute native multi-stream, independent
    graph-replay and multi-device tests; measure graph memory and performance.
    Do not enable these levers in production until qualification passes.
-3. Verify bias, dtype, noncontiguous layouts, mixed shapes, and architecture
-   fallbacks; compare outputs and numerical tolerances against upstream.
+3. Verify bias, dtype, noncontiguous layouts, mixed shapes, architecture
+   fallbacks and the direct operator contracts; execute the new direct
+   native test suite with an isolated watchdog for the fragmented
+   large-K case. Compare numerics and performance against upstream.
 4. Test new split-KV scratch sizing, 16/256 segment A/B, 2D prefill and 3D
    speculative verification, batch-invariant and quantized-KV fallback,
    long-context graph/eager selection and DP synchronization.

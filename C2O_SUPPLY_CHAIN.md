@@ -509,3 +509,24 @@ unverified. Local dependency acquisition is still blocked by DNS;
 the full resolved dependency closure, advisory scan, patched setuptools
 experiment, complete SBOM, native builds and GPU qualification remain
 open.
+
+## 10. Direct native launch contracts and persistent tail — 2026-12-13
+
+The integration record documents two native source corrections and the
+new direct GPU test suite. Four new offline cases passed, including an
+undefined-behavior-sanitized standalone geometry test and the CPU
+persistent-loop model. All 23 new GPU cases collected and skipped locally.
+The actual HIP translation units were not compiled. Device-dependent
+geometry checks, supported row-stride and bias contracts, monotonic tail
+stores and their real native numerical/performance behavior need
+qualification. Run the fragmented single-workgroup case only on isolated
+test hardware with an external watchdog and a recovery plan.
+
+The build manifest must bind the exact candidate source, including
+skinny_gemms_contract.h, the corrected wvSplitK/LLMM1 launchers and
+skinny_gemms.cuh. The pinned upstream binary is not sufficient. The
+runtime preflight alone does not establish this source-to-binary identity.
+The isolated offline CI path filters include the new native header and
+GPU test sources for syntax checks; actual remote runs remain unverified.
+All dependency acquisition, build provenance, vulnerability/SBOM and
+native runtime/performance gates previously listed remain open.

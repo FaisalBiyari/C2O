@@ -15,7 +15,8 @@
 > must divide the KV-cache block size. The pinned reference stack is Python
 > 3.14 / PyTorch 2.14.0+rocm10.1.0 / ROCm 10.1.0; do not reuse the historical
 > binary environment or TunableOp cache as qualified artifacts. The candidate
-> now also changes the native skinny-GEMM host predicates, so even a wheel
+> now also changes native skinny-GEMM device selection, direct launch
+> contracts and persistent tail scheduling, so even a wheel
 > built from the unmodified pinned upstream commit is insufficient. Build the
 > exact candidate native sources and verify artifact provenance. Run
 > `python tools/c2o_runtime_preflight.py --devices 8` before native testing;

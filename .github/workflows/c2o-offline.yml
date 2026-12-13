@@ -20,6 +20,7 @@ on:
       - "csrc/rocm/skinny_gemms*.cuh"
       - "csrc/rocm/skinny_gemms_contract.h"
       - "tests/c2o_cpu/**"
+      - "tests/c2o_gpu/**"
       - "tests/test_c2o_config.py"
 
 permissions:
@@ -47,4 +48,4 @@ jobs:
         run: |
           bash -n examples/serve-tp8-mtp2.sh
           bash -n examples/serve-tp8-nomtp-c3.sh
-          python3 -m compileall -q tools/c2o_*.py tests/c2o_offline tests/c2o_cpu tests/test_c2o_config.py vllm/c2o_*.py vllm/model_executor/c2o_*.py vllm/model_executor/layers/utils.py vllm/v1/worker/gpu/model_runner.py
+          python3 -m compileall -q tools/c2o_*.py tests/c2o_offline tests/c2o_cpu tests/c2o_gpu tests/test_c2o_config.py vllm/c2o_*.py vllm/model_executor/c2o_*.py vllm/model_executor/layers/utils.py vllm/v1/worker/gpu/model_runner.py
