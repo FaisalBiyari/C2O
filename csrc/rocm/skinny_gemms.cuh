@@ -1246,25 +1246,12 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
 
   __shared__ scalar_t s[max_lds_len];
 
-  //----------------------------------------------------
-  // Computation of columns that need to be committed to memory!
-  //----------------------------------------------------
-  uint32_t commitColumn[YTILE];
-  for (uint32_t i = 0; i < YTILE; i++) {
-    commitColumn[i] = 1;
-  }
-
+  // Keep the logical tile index monotonic. Weight loads already clamp
+  // the final tile; guard output stores rather than shifting m backwards.
+  // In the large-K path this also preserves equal persistent-loop counts
+  // for the active waves sharing the workgroup's LDS barriers.
   uint32_t m = (blockIdx.x * _WvPrGrp + threadIdx.y) * YTILE;
 
-  // Check whether there will be fragmentation!
-  // This will happen only for the last wave!
-  if (m < M && (m + YTILE) >= M) {
-    uint32_t startColumn = M - YTILE;
-    for (uint32_t i = 0; i < (m - startColumn); i++) {
-      commitColumn[i] = 0;
-    }
-    m = startColumn;
-  }
 
   for (uint32_t k = (threadIdx.y * THRDS + threadIdx.x) * A_CHUNK;
        k < min__(Kap * N, max_lds_len); k += THRDS * WvPrGrp * A_CHUNK) {
@@ -1362,7 +1349,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           }
         for (int n = 0; n < N; n++) {
           for (int y = 0; y < YTILE; y++) {
-            if (commitColumn[y]) {
+            if (m + y < M) {
               if constexpr (std::is_same_v<scalar_t, half>) {
                 sum[n][y] += __half2float(biases[n][y]);
               } else if constexpr (std::is_same_v<scalar_t, __hip_bfloat16>) {
@@ -1412,7 +1399,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           }
         for (int n = 0; n < N; n++) {
           for (int y = 0; y < YTILE; y++) {
-            if (commitColumn[y]) {
+            if (m + y < M) {
               sum4[n][y][0] += __bfloat162float(biases[n][y]);
               C[m + y + n * M] = __float2bfloat16(sum4[n][y][0]);
             }
@@ -1424,15 +1411,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
 
     m += CuCount * _WvPrGrp * YTILE;
 
-    // Check whether there will be fragmentation!
-    // This will happen only for the last wave!
-    if (m < M && (m + YTILE) >= M) {
-      uint32_t startColumn = M - YTILE;
-      for (uint32_t i = 0; i < (m - startColumn); i++) {
-        commitColumn[i] = 0;
-      }
-      m = startColumn;
-    }
   }
 }
 
@@ -1487,14 +1465,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   //----------------------------------------------------
   __shared__ scalar_t s[max_lds_len];
 
-  //----------------------------------------------------
-  // Computation of columns that need to be committed to memory!
-  //----------------------------------------------------
-  uint32_t commitColumn[YTILE];
-  for (uint32_t i = 0; i < YTILE; i++) {
-    commitColumn[i] = 1;
-  }
-
   // int _WvPrGrp = mindiv(N, CuCount * YTILE, WvPrGrp);
   if (threadIdx.y >= _WvPrGrp) return;
 
@@ -1503,17 +1473,12 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   // Algorithm does 64 lane k-splitting / wave and uses
   // WG ID and Thread ID to find the index.
   //----------------------------------------------------
+  // Keep the logical tile index monotonic. Weight loads already clamp
+  // the final tile; guard output stores rather than shifting m backwards.
+  // In the large-K path this also preserves equal persistent-loop counts
+  // for the active waves sharing the workgroup's LDS barriers.
   uint32_t m = (blockIdx.x * _WvPrGrp + threadIdx.y) * YTILE;
 
-  // Check whether there will be fragmentation!
-  // This will happen only for the last wave!
-  if (m < M && (m + YTILE) >= M) {
-    uint32_t startColumn = M - YTILE;
-    for (uint32_t i = 0; i < (m - startColumn); i++) {
-      commitColumn[i] = 0;
-    }
-    m = startColumn;
-  }
 
   //----------------------------------------------------
   // Fetch the activation matrix to LDS
@@ -1715,7 +1680,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           }
         for (int n = 0; n < N; n++) {
           for (int y = 0; y < YTILE; y++) {
-            if (commitColumn[y]) {
+            if (m + y < M) {
               if constexpr (std::is_same_v<scalar_t, half>) {
                 sum[n][y] += __half2float(biases[n][y]);
               } else if constexpr (std::is_same_v<scalar_t, __hip_bfloat16>) {
@@ -1762,7 +1727,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           }
         for (int n = 0; n < N; n++) {
           for (int y = 0; y < YTILE; y++) {
-            if (commitColumn[y]) {
+            if (m + y < M) {
               sum4[n][y][0] += __bfloat162float(biases[n][y]);
               C[m + y + n * M] = __float2bfloat16(sum4[n][y][0]);
             }
@@ -1775,15 +1740,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
     m += CuCount * _WvPrGrp * YTILE;
     kBase = 0;
 
-    // Check whether there will be fragmentation!
-    // This will happen only for the last wave!
-    if (m < M && (m + YTILE) >= M) {
-      uint32_t startColumn = M - YTILE;
-      for (uint32_t i = 0; i < (m - startColumn); i++) {
-        commitColumn[i] = 0;
-      }
-      m = startColumn;
-    }
   }
 }
 #else
