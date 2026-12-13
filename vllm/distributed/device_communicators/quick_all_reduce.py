@@ -504,9 +504,15 @@ class QuickAllReduce:
             or inp.data_ptr() % 16 or inp.numel() * inp.element_size() % 16
         ):
             raise ValueError("Incompatible QuickReduce input")
+        nbytes = inp.numel() * inp.element_size()
+        if not self._use_flydsl_pcie and nbytes > self.qr_max_size:
+            raise ValueError("QuickReduce input exceeds byte capacity")
+        if self._use_flydsl_pcie and (
+            inp.dtype != torch.bfloat16 or torch.cuda.is_current_stream_capturing()
+        ):
+            raise ValueError("FlyDSL PCIe QuickReduce requires eager BF16 input")
         if out is None:
             out = torch.empty_like(inp)
-        nbytes = inp.numel() * inp.element_size()
         if (
             out.shape != inp.shape or out.dtype != inp.dtype
             or out.device != inp.device or not out.is_contiguous()
