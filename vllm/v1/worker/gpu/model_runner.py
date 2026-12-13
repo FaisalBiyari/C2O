@@ -30,7 +30,7 @@ import torch
 import torch.nn as nn
 
 import vllm.envs as envs
-from vllm.c2o_config import c2o_context_requires_eager
+from vllm.c2o_config import c2o_eager_context_threshold
 from vllm.c2o_device import c2o_is_gfx90a
 from vllm.compilation.breakable_cudagraph import (
     BreakableCUDAGraphWrapper,
@@ -1949,17 +1949,18 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # captures or profiling; use request-indexed CPU context metadata.
         c2o_force_eager = False
         if (
-            batch_req_state is not None
+            not is_profile
+            and batch_req_state is not None
             and num_reqs
             and c2o_is_gfx90a(self.device, require_current=True)
         ):
-            computed = self.req_states.num_computed_tokens_np[
-                batch_req_state.idx_mapping_np
-            ].astype(np.int64, copy=False)
-            scheduled = batch_req_state.num_scheduled_tokens
-            c2o_force_eager = c2o_context_requires_eager(
-                int((computed + scheduled).max())
-            )
+            threshold = c2o_eager_context_threshold()
+            if threshold > 0:
+                computed = self.req_states.num_computed_tokens_np[
+                    batch_req_state.idx_mapping_np
+                ].astype(np.int64, copy=False)
+                scheduled = batch_req_state.num_scheduled_tokens
+                c2o_force_eager = int((computed + scheduled).max()) > threshold
 
         batch_desc, dp_sync_state = dispatch_cg_and_sync_dp(
             self.cudagraph_manager,

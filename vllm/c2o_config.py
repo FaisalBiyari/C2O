@@ -43,9 +43,15 @@ def c2o_segment_count(eligible: bool) -> int:
     return value
 
 
-def c2o_context_requires_eager(max_context: int) -> bool:
+def c2o_eager_context_threshold() -> int:
+    """Zero disables the optional long-context graph override."""
     threshold = c2o_int_option("C2O_EAGER_LCTX_TOKENS", default=0, minimum=0)
     assert threshold is not None
+    return threshold
+
+
+def c2o_context_requires_eager(max_context: int) -> bool:
+    threshold = c2o_eager_context_threshold()
     return threshold > 0 and max_context > threshold
 
 
