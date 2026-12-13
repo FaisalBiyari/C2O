@@ -7,6 +7,7 @@ import argparse
 import importlib
 import importlib.metadata
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -51,7 +52,7 @@ def device_errors(architectures, required):
     return errors
 
 
-def run(required_devices):
+def run(required_devices, manifest_path=None, approved_sha256=None):
     root = Path(__file__).resolve().parents[1]
     versions = {}
     for name in REFERENCE_PACKAGES:
@@ -65,14 +66,18 @@ def run(required_devices):
         "packages": versions,
         "checkout": str(root),
         "devices": [],
+        "native_identity": None,
         "native_schema": None,
         "errors": version_errors(sys.version_info, versions),
-        "scope": "metadata, device and operator registration only; no kernel launch",
+        "scope": "approved native bytes, metadata, device and operator registration; no kernel launch or provenance attestation",
     }
     # Fail closed before importing or initializing an incompatible stack.
     if report["errors"]:
         return report
     try:
+        from c2o_native_identity import verify_identity
+
+        report["native_identity"] = verify_identity(root, manifest_path, approved_sha256)
         import torch
 
         if torch.version.hip is None or not torch.cuda.is_available():
@@ -90,13 +95,16 @@ def run(required_devices):
         # Put the candidate checkout first, not a similarly named sibling or
         # site-packages overlay. Verify every relevant imported module's path.
         sys.path.insert(0, str(root))
+        origins = report["native_identity"]["required_origins"]
         for name in (
-            "vllm", "vllm._C_stable_libtorch", "vllm._rocm_C",
-            "vllm.model_executor.c2o_smm",
+            "vllm", *origins, "vllm.model_executor.c2o_smm",
         ):
             module = importlib.import_module(name)
-            if not is_checkout_module(getattr(module, "__file__", None), root):
+            origin = getattr(module, "__file__", None)
+            if not is_checkout_module(origin, root):
                 raise RuntimeError(f"{name} loaded outside candidate checkout")
+            if name in origins and Path(origin).resolve() != Path(origins[name]):
+                raise RuntimeError(f"{name} loaded from a different approved extension path")
         schema = str(torch.ops._rocm_C.wvSplitK.default._schema)
         report["native_schema"] = schema
         if schema != WVSPLITK_SCHEMA:
@@ -113,10 +121,12 @@ def run(required_devices):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--devices", type=int, default=8, help="exact visible gfx90a count")
+    parser.add_argument("--native-manifest", default=os.environ.get("C2O_NATIVE_MANIFEST"))
+    parser.add_argument("--native-manifest-sha256", default=os.environ.get("C2O_NATIVE_MANIFEST_SHA256"))
     args = parser.parse_args()
     if args.devices <= 0:
         parser.error("--devices must be positive")
-    report = run(args.devices)
+    report = run(args.devices, args.native_manifest, args.native_manifest_sha256)
     report["passed"] = not report["errors"]
     print(json.dumps(report, indent=2))
     return 0 if report["passed"] else 1
