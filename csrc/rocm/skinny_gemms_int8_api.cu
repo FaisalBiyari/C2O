@@ -12,6 +12,8 @@
 #include <torch/headeronly/util/Exception.h>
 
 torch::stable::Tensor wvSplitK_int8(VLLM_SKINNY_INT8_SIG) {
+  STD_TORCH_CHECK(in_a.dim() == 2 && in_b.dim() == 2,
+                  "INT8 weight and activation must be matrices");
   switch (in_b.size(0)) {
     case 1:
       return wvSplitK_int8_impl<1>(in_a, in_b, in_scale, in_bias, CuCount);

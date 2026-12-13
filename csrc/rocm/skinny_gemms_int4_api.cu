@@ -10,10 +10,14 @@
 // VLLM_SKINNY_INT4_SIG would otherwise only show up as a link error.
 #include "ops_stable.h"
 
+#include <torch/headeronly/util/Exception.h>
+
 #include <stdexcept>
 #include <string>
 
 torch::stable::Tensor wvSplitK_int4_g(VLLM_SKINNY_INT4_SIG) {
+  STD_TORCH_CHECK(in_a.dim() == 2 && in_b.dim() == 2,
+                  "INT4 weight and activation must be matrices");
   switch (in_b.size(0)) {
     case 1:
       return wvSplitK_int4_g_impl<1>(in_a, in_b, in_scale, in_zero_points,

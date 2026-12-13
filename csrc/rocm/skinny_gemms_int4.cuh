@@ -18,6 +18,7 @@
 #include "core/cuda_compat.h"
 #include "../dispatch_utils.h"
 #include "skinny_gemms_int4.h"
+#include "skinny_gemms_quant_contract.h"
 #include "torch_utils.h"
 
 // Combined RDNA macro (gfx11 + gfx12) - both use 32-wide wavefronts
@@ -46,35 +47,21 @@ static constexpr int kInt4KAlign = 16;
 // Wider N_in (6..8) take WVSPLIT_INT4G_WIDE and are gfx1151-only.
 static constexpr int kInt4NarrowMaxN = 5;
 
-// Host-side twin of __HIP__GFX115X__, for the tuple choices the dispatch makes.
-// inline, not static: the per-N_in units then share one cached answer, as they
-// did when this was a single translation unit.
+// Read the guarded device's properties, not the first device used by the
+// process. The property accessor already caches by device index.
 inline bool on_gfx115x_int4() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    return std::string(dprops->gcnArchName).find("gfx115") != std::string::npos;
-  }();
-  return result;
+  const std::string_view arch = get_device_prop()->gcnArchName;
+  const auto base = arch.substr(0, arch.find(':'));
+  return base == "gfx1150" || base == "gfx1151" ||
+         base == "gfx1152" || base == "gfx1153";
 }
 
-// Callers check it before on_gfx115x_int4(), which matches gfx1151 too.
 inline bool on_gfx1151_int4() {
-  static const bool result = [] {
-    const auto* dprops = get_device_prop();
-    return std::string(dprops->gcnArchName).find("gfx1151") !=
-           std::string::npos;
-  }();
-  return result;
+  const std::string_view arch = get_device_prop()->gcnArchName;
+  return arch.substr(0, arch.find(':')) == "gfx1151";
 }
 
-#if defined(NDEBUG)
-  #undef NDEBUG
-  #include <assert.h>
-  #define UNREACHABLE_CODE assert(false);
-  #define NDEBUG
-#else
-  #define UNREACHABLE_CODE assert(false);
-#endif
+#define UNREACHABLE_CODE __builtin_trap();
 
 // The host rejects wide N_in off gfx1151, so skip compiling those bodies.
 #if defined(__HIP__GFX1151__)
@@ -605,7 +592,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           if constexpr (GROUP_SIZE == 0) {
             sum[n][i] *= __s2float(scale[m + i]);
           }
-          if (BIAS) sum[n][i] += __s2float(BIAS[(m + i) % Bx + (n % By) * M]);
+          if (BIAS) sum[n][i] += __s2float(BIAS[(m + i) % Bx + (n % By) * Bx]);
           C[m + i + n * M] = __float2s<scalar_t>(sum[n][i]);
         }
       }
@@ -629,7 +616,7 @@ __global__ void wvSplitK_int4_hf_sml_(
 
 // W4A16 skinny GEMM "medium" kernel: the activation exceeds LDS. Loads as
 // much of A into LDS as fits; overflowing rows fall back to global memory.
-// Also handles M not divisible by YTILE via commitColumn tracking.
+// Clamp final-tile reads and mask stores without shifting the tile index.
 #if defined(__HIP__GFX1X__)
 template <typename scalar_t, int THRDS, int YTILE, int WvPrGrp, int A_CHUNK,
           int UNRL, int N, int GROUP_SIZE = 0, bool HAS_ZERO_POINTS = false>
@@ -663,20 +650,8 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   static_assert(kActLdsAlign >= 16, "LDS activation loads must stay b128");
   __shared__ alignas(sizeof(bigTypeA)) scalar_t s[max_lds_len];
 
-  uint32_t commitColumn[YTILE];
-  for (uint32_t i = 0; i < YTILE; i++) {
-    commitColumn[i] = 1;
-  }
-
   uint32_t m = (blockIdx.x * _WvPrGrp + (threadIdx.y % _WvPrGrp)) * YTILE;
 
-  if (m < M && (m + YTILE) >= M) {
-    uint32_t startColumn = M - YTILE;
-    for (uint32_t i = 0; i < (m - startColumn); i++) {
-      commitColumn[i] = 0;
-    }
-    m = startColumn;
-  }
 
   for (uint32_t k = 0; k < min__(K * N, max_lds_len);
        k += THRDS * WvPrGrp * A_CHUNK) {
@@ -710,9 +685,10 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
         uint32_t k_ = k + threadIdx.x * A_CHUNK;
         if (k_ >= K) break;
 
-        const uint8_t* B_ = &B_packed[(m + 0) * B_row_stride_bytes + k_ / 2];
         for (int y = 0; y < YTILE; y++) {
-          const float* src = (const float*)(&B_[y * B_row_stride_bytes]);
+          const uint32_t row = min__(m + y, M - 1);
+          const float* src = reinterpret_cast<const float*>(
+              &B_packed[row * B_row_stride_bytes + k_ / 2]);
   #pragma unroll
           for (int i = 0; i < A_CHUNK / 8; i++)
             bigB[y][k2].f[i] = loadnt((float*)&src[i]);
@@ -751,7 +727,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
             if constexpr (FOLD_ZP_INTO_DEQUANT && HAS_ZERO_POINTS &&
                           GROUP_SIZE > 0) {
               const uint32_t zp =
-                  zp_nibble(zero_points, m + y, k_ / GROUP_SIZE, num_groups);
+                  zp_nibble(zero_points, min__(m + y, M - 1), k_ / GROUP_SIZE, num_groups);
               BIAS_LO[y] += zp * 0x00010001u;
               BIAS_HI[y] += (zp << 4) * 0x00010001u;
             }
@@ -815,7 +791,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
               if constexpr (HAS_ZERO_POINTS && GROUP_SIZE > 0) {
                 uint32_t group_idx = k_ / GROUP_SIZE;
                 scalar_t zp = __float2s<scalar_t>(static_cast<float>(
-                    zp_nibble(zero_points, m + y, group_idx, num_groups)));
+                    zp_nibble(zero_points, min__(m + y, M - 1), group_idx, num_groups)));
   #pragma unroll
                 for (uint32_t b = 0; b < A_CHUNK; b++) {
                   cvtB.h[b] = cvtB.h[b] - zp;
@@ -839,7 +815,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
                 if constexpr (HAS_ZERO_POINTS) {
                   uint32_t group_idx_zp = k_ / GROUP_SIZE;
                   float zp_f = static_cast<float>(
-                      zp_nibble(zero_points, m + y, group_idx_zp, num_groups));
+                      zp_nibble(zero_points, min__(m + y, M - 1), group_idx_zp, num_groups));
                   partial -= (128.0f + zp_f) * act_sum;
                 } else {
                   partial -= 136.0f * act_sum;
@@ -847,7 +823,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
               }
               uint32_t group_idx = k_ / GROUP_SIZE;
               sum[n][y] +=
-                  partial * __s2float(scale[(m + y) * num_groups + group_idx]);
+                  partial * __s2float(scale[min__(m + y, M - 1) * num_groups + group_idx]);
             } else {
   #pragma unroll
               for (uint32_t b = 0; b < A_CHUNK / 2; b++) {
@@ -875,11 +851,11 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
     if (threadIdx.x == (THRDS - 1)) {
       for (int n = 0; n < N; n++) {
         for (int i = 0; i < YTILE; i++) {
-          if (commitColumn[i]) {
+          if (m + i < M) {
             if constexpr (GROUP_SIZE == 0) {
               sum[n][i] *= __s2float(scale[m + i]);
             }
-            if (BIAS) sum[n][i] += __s2float(BIAS[(m + i) % Bx + (n % By) * M]);
+            if (BIAS) sum[n][i] += __s2float(BIAS[(m + i) % Bx + (n % By) * Bx]);
             C[m + i + n * M] = __float2s<scalar_t>(sum[n][i]);
           }
         }
@@ -887,13 +863,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
     }
     m += CuCount * _WvPrGrp * YTILE;
 
-    if (m < M && (m + YTILE) >= M) {
-      uint32_t startColumn = M - YTILE;
-      for (uint32_t i = 0; i < (m - startColumn); i++) {
-        commitColumn[i] = 0;
-      }
-      m = startColumn;
-    }
   }
 }
 #else   // !defined(__HIP__GFX1X__)
@@ -934,6 +903,21 @@ static int mindiv_int4(int N, int div1, int div2) {
 
 template <int N>
 torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
+  using namespace vllm::skinny_contract;
+  using torch::headeronly::ScalarType;
+  STD_TORCH_CHECK(in_a.is_cuda() && in_b.is_cuda() && in_scale.is_cuda() &&
+                      in_a.device() == in_b.device() &&
+                      in_scale.device() == in_b.device(),
+                  "INT4 operands and scale must share a CUDA/HIP device");
+  STD_TORCH_CHECK(in_a.dim() == 2 && in_b.dim() == 2,
+                  "INT4 weight and activation must be matrices");
+  const torch::stable::accelerator::DeviceGuard device_guard(
+      in_a.get_device_index());
+  const auto* props = get_device_prop();
+  const std::string_view arch = props->gcnArchName;
+  STD_TORCH_CHECK((arch.substr(0, 5) == "gfx11" || arch.substr(0, 5) == "gfx12") &&
+                      props->warpSize == 32,
+                  "INT4 requires supported RDNA wave32");
   auto M_in = in_a.size(0);
   auto K_in = in_b.size(1);
   auto N_in = in_b.size(0);
@@ -941,26 +925,43 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
 #ifndef NDEBUG
   STD_TORCH_CHECK(N_in == N, "N_in=", N_in, " dispatched to N=", N);
 #endif
-  auto Bx_in =
-      (in_bias.has_value() && in_bias->numel() > 0)
-          ? (in_bias->sizes().size() == 2) ? in_bias->size(1) : in_bias->size(0)
-          : 1;
-  auto By_in = (in_bias.has_value() && in_bias->numel() > 0 &&
-                in_bias->sizes().size() == 2)
-                   ? in_bias->size(0)
-                   : 1;
-
-  const int64_t weight_elem_bytes = static_cast<int64_t>(in_a.element_size());
-  const int64_t expected_weight_bytes = M_in * K_in / 2;
-  const int64_t actual_weight_bytes = in_a.numel() * weight_elem_bytes;
-  STD_TORCH_CHECK(actual_weight_bytes == expected_weight_bytes,
-                  "Weight tensor must contain M*K/2 bytes for int4 packing");
+  int64_t Bx_in = 1, By_in = 1;
+  if (in_bias.has_value()) {
+    STD_TORCH_CHECK(in_bias->is_cuda() && in_bias->device() == in_b.device() &&
+                        in_bias->scalar_type() == in_b.scalar_type() &&
+                        in_bias->is_contiguous() &&
+                        (in_bias->dim() == 1 || in_bias->dim() == 2),
+                    "INT4 invalid bias layout/device/dtype");
+    Bx_in = in_bias->size(in_bias->dim() - 1);
+    By_in = in_bias->dim() == 2 ? in_bias->size(0) : 1;
+    STD_TORCH_CHECK((Bx_in == 1 || Bx_in == M_in) &&
+                        (By_in == 1 || By_in == N_in),
+                    "INT4 bias must broadcast to [N,M]");
+  }
+  STD_TORCH_CHECK(in_a.scalar_type() == ScalarType::Char ||
+                      in_a.scalar_type() == ScalarType::Byte ||
+                      in_a.scalar_type() == ScalarType::Int ||
+                      in_a.scalar_type() == ScalarType::UInt32,
+                  "INT4 packed weight must use 8-bit or 32-bit integers");
+  const int64_t weight_elem_bytes = in_a.element_size();
+  STD_TORCH_CHECK(K_in > 0 && K_in <= quant_index_limit - 8192 &&
+                      K_in % (2 * weight_elem_bytes) == 0 &&
+                      in_a.size(1) == K_in / (2 * weight_elem_bytes) &&
+                      in_a.stride(1) == 1 && in_a.stride(0) > 0 &&
+                      in_a.stride(0) <= quant_index_limit / weight_elem_bytes,
+                  "INT4 invalid packed weight layout");
   const int64_t b_row_stride_bytes = in_a.stride(0) * weight_elem_bytes;
-  STD_TORCH_CHECK(
-      b_row_stride_bytes >= K_in / 2, "Weight row stride (", b_row_stride_bytes,
-      " bytes) must hold at least K/2=", K_in / 2, " bytes per row");
-  STD_TORCH_CHECK(std::in_range<int>(b_row_stride_bytes), "Weight row stride (",
-                  b_row_stride_bytes, " bytes) exceeds int range");
+  STD_TORCH_CHECK(in_b.stride(0) == K_in && in_b.stride(1) == 1 &&
+                      b_row_stride_bytes % 4 == 0 &&
+                      quant_geometry(M_in, K_in, N_in, K_in / 2,
+                                     b_row_stride_bytes, K_in, CuCount,
+                                     props->maxGridSize[0], 8),
+                  "INT4 invalid geometry, stride or grid");
+  STD_TORCH_CHECK(aligned_address(
+                      reinterpret_cast<uintptr_t>(in_a.const_data_ptr()), 4) &&
+                      aligned_address(
+                          reinterpret_cast<uintptr_t>(in_b.const_data_ptr()), 16),
+                  "INT4 unaligned weight/activation");
   const int b_row_stride_bytes_i32 = static_cast<int>(b_row_stride_bytes);
   STD_TORCH_CHECK(
       in_b.scalar_type() == torch::headeronly::ScalarType::Half ||
@@ -987,10 +988,13 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
   STD_TORCH_CHECK(group_stride >= num_groups,
                   "Scale row stride must be at least K/group_size=", num_groups,
                   ", got ", group_stride);
-  STD_TORCH_CHECK(std::in_range<int>(group_stride),
-                  "Scale row stride overflows int");
+  STD_TORCH_CHECK(quant_extent_fits(M_in, num_groups, group_stride),
+                  "INT4 scale row extent exceeds int range");
   const int group_stride_i32 = static_cast<int>(group_stride);
   if (in_zero_points.has_value()) {
+    STD_TORCH_CHECK(in_zero_points->is_cuda() &&
+                        in_zero_points->device() == in_b.device(),
+                    "INT4 zero points must be on the operand device");
     // The kernel reads the words as uint32, so either signedness is accepted.
     STD_TORCH_CHECK(
         in_zero_points->scalar_type() == torch::headeronly::ScalarType::Int ||
@@ -1025,8 +1029,6 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
 
   const int max_lds_len = get_lds_size_int4() / 2;
 
-  const torch::stable::accelerator::DeviceGuard device_guard(
-      in_a.get_device_index());
   const cudaStream_t stream = get_current_cuda_stream(in_a.get_device_index());
 
   STD_TORCH_CHECK(N_in <= kInt4NarrowMaxN || on_gfx1151_int4(), "N_in=", N_in,
@@ -1049,6 +1051,8 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
 #define WVSPLITK_INT4G_LAUNCH_W_AC(_THRDS, _YTILE, _W, _AC, _UNRL, _N, _GS,  \
                                    _HAS_ZP)                                  \
   {                                                                          \
+    STD_TORCH_CHECK(_THRDS * _W <= props->maxThreadsPerBlock,              \
+                    "INT4 workgroup exceeds device limit");                \
     dim3 block(_THRDS, _W);                                                  \
     int __wvPrGrp = mindiv_int4(M_in, CuCount * _YTILE, _W);                 \
     if (K_in * N_in <= max_lds_len && M_in % _YTILE == 0)                    \
@@ -1093,6 +1097,8 @@ torch::stable::Tensor wvSplitK_int4_g_impl(VLLM_SKINNY_INT4_SIG) {
 // CHUNKED instantiations exist only for the tuples this branch selects.
 #define WVSPLITK_INT4G_LAUNCH_CHUNKED(_THRDS, _YTILE, _UNRL, _N, _GS, _HAS_ZP) \
   {                                                                            \
+    STD_TORCH_CHECK(_THRDS * 16 <= props->maxThreadsPerBlock,              \
+                    "INT4 workgroup exceeds device limit");                \
     dim3 block(_THRDS, 16);                                                    \
     int __wvPrGrp = mindiv_int4(M_in, CuCount * _YTILE, 16);                   \
     /* Gate on what the kernel allocates, not the host's max_lds_len. */       \

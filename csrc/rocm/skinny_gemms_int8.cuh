@@ -12,6 +12,7 @@
 
 #include "skinny_gemms.cuh"
 #include "skinny_gemms_int8.h"
+#include "skinny_gemms_quant_contract.h"
 
 // skinny_gemms.cuh keeps its LDS_SIZE private; gfx11/gfx12 have 64 KiB.
 static constexpr int LDS_SIZE = 64 * 1024;
@@ -225,13 +226,21 @@ __global__ void wvSplitK_int8_hf_sml_(
 
 template <int N>
 torch::stable::Tensor wvSplitK_int8_impl(VLLM_SKINNY_INT8_SIG) {
-  STD_TORCH_CHECK(on_gfx1x(), "wvSplitK_int8 supports gfx11/gfx12 only");
+  using namespace vllm::skinny_contract;
+  STD_TORCH_CHECK(in_a.is_cuda() && in_b.is_cuda() && in_scale.is_cuda(),
+                  "INT8 operands and scale must be CUDA/HIP tensors");
   STD_TORCH_CHECK(in_a.dim() == 2 && in_b.dim() == 2,
                   "Weight and activation must be 2-D, got ", in_a.dim(),
                   "-D and ", in_b.dim(), "-D");
   STD_TORCH_CHECK(
       in_a.device() == in_b.device() && in_scale.device() == in_b.device(),
       "Weight, activation and scale must be on the same device");
+  const torch::stable::accelerator::DeviceGuard device_guard(
+      in_a.get_device_index());
+  const auto* props = get_device_prop();
+  STD_TORCH_CHECK(on_gfx1x() && props->warpSize == 32 &&
+                      props->maxThreadsPerBlock >= 512,
+                  "wvSplitK_int8 requires supported RDNA wave32");
 
   const auto M_in = in_a.size(0);
   const auto K_in = in_b.size(1);
@@ -260,8 +269,15 @@ torch::stable::Tensor wvSplitK_int8_impl(VLLM_SKINNY_INT8_SIG) {
   STD_TORCH_CHECK(b_row_stride % 16 == 0,
                   "Weight row stride must be a multiple of 16, got ",
                   b_row_stride);
-  STD_TORCH_CHECK(std::in_range<int>(b_row_stride), "Weight row stride (",
-                  b_row_stride, ") exceeds int range");
+  STD_TORCH_CHECK(in_b.stride(0) == K_in && in_b.stride(1) == 1 &&
+                      quant_geometry(M_in, K_in, N_in, K_in, b_row_stride,
+                                     K_in, CuCount, props->maxGridSize[0], 5),
+                  "INT8 invalid geometry, stride or grid");
+  STD_TORCH_CHECK(aligned_address(
+                      reinterpret_cast<uintptr_t>(in_a.const_data_ptr()), 16) &&
+                      aligned_address(
+                          reinterpret_cast<uintptr_t>(in_b.const_data_ptr()), 16),
+                  "INT8 unaligned weight/activation");
 
   STD_TORCH_CHECK(in_scale.scalar_type() == in_b.scalar_type(),
                   "Scale dtype must match activation dtype");
@@ -283,7 +299,7 @@ torch::stable::Tensor wvSplitK_int8_impl(VLLM_SKINNY_INT8_SIG) {
   }
   STD_TORCH_CHECK(in_scale.is_contiguous(), "Scale must be contiguous");
 
-  const bool has_bias = in_bias.has_value() && in_bias->numel() > 0;
+  const bool has_bias = in_bias.has_value();
   if (has_bias) {
     STD_TORCH_CHECK(in_bias->scalar_type() == in_b.scalar_type(),
                     "Bias dtype must match activation dtype");
@@ -305,8 +321,6 @@ torch::stable::Tensor wvSplitK_int8_impl(VLLM_SKINNY_INT8_SIG) {
 
   dim3 grid(CuCount);
 
-  const torch::stable::accelerator::DeviceGuard device_guard(
-      in_a.get_device_index());
   const cudaStream_t stream = get_current_cuda_stream(in_a.get_device_index());
 
 #define WVSPLITK_INT8_LAUNCH(_THRDS, _YTILE, _UNRL, _N, _GS)                \
