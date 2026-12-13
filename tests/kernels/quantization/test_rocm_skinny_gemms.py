@@ -57,9 +57,8 @@ OPTIONS_WVSPLITK_FP8 = [
 DTYPES = [torch.bfloat16, torch.float16]
 BIAS_MODES = [0, 1, 2]
 
-# kWvSlots in csrc/rocm/skinny_gemms_wvsplitkrc.cu; beyond it streams take overflow
-# workspaces.
-WVSPLITKRC_SLOTS = 8
+# Test several concurrent invocation-owned workspaces.
+WVSPLITKRC_STREAMS = 8
 
 # The CU count is the grid size. Production passes num_compute_units(); a small
 # value manufactures better concurrency for these tests.
@@ -269,19 +268,9 @@ def test_rocm_wvsplitkrc_kernel(n, k, m, dtype, padded_a, bias_mode, xnorm, seed
     torch.manual_seed(seed)
     cu_count = num_compute_units()
 
-    # Next ^2 of n
-    N_p2 = 1 << (n - 1).bit_length()
-    # With 64 Ms per CU (each of 4 SIMDs working on a 16x16 tile),
-    # and each working on a 512-shard of K, how many CUs would we need?
-    rndup_cus = ((m + 64 - 1) // 64) * ((k + 512 - 1) // 512)
-    # How many of 4 waves in a group can work on same 16 Ms at same time?
-    # This reduces the Ms each group works on, i.e. increasing the number of CUs needed.
-    GrpsShrB = min(N_p2 // 16, 4)
-    # Given the above, how many CUs would we need?
-    CuNeeded = rndup_cus * GrpsShrB
-    # Deterministic reduction stores one float workspace value per K shard.
-    fits_wvsplitkrc = (N_p2 * m * ((k + 512 - 1) // 512)) <= 128 * 1024 * 12
-    fits_wvsplitkrc &= CuNeeded <= cu_count
+    from vllm.model_executor.layers.utils import wvsplitkrc_dispatch
+
+    _, fits_wvsplitkrc = wvsplitkrc_dispatch(n, k, m, cu_count)
 
     if not fits_wvsplitkrc:
         pytest.skip("Too large for wvSplitKrc")
@@ -329,7 +318,7 @@ def test_rocm_wvsplitkrc_large_k(n, k, m, dtype, seed):
     torch.testing.assert_close(out, ref_out, atol=1e-3, rtol=1e-2)
 
 
-@pytest.mark.parametrize("n_streams", [WVSPLITKRC_SLOTS, WVSPLITKRC_SLOTS + 4])
+@pytest.mark.parametrize("n_streams", [WVSPLITKRC_STREAMS, WVSPLITKRC_STREAMS + 4])
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("seed", SEEDS)
 @pytest.mark.skipif(not current_platform.is_rocm(), reason="only test for rocm")
@@ -337,9 +326,8 @@ def test_rocm_wvsplitkrc_large_k(n, k, m, dtype, seed):
 def test_rocm_wvsplitkrc_multistream(n_streams, dtype, seed):
     """Concurrent streams must not share a split-K workspace.
 
-    The workspace is cleared by protocol rather than per invocation, so sharing
-    one corrupts the reduction and returns wrong numbers rather than failing.
-    n_streams > WVSPLITKRC_SLOTS additionally exercises the overflow path.
+    Each invocation owns its zeroed partial and counter buffers, including
+    when several streams enqueue operations concurrently.
     """
     torch.manual_seed(seed)
 

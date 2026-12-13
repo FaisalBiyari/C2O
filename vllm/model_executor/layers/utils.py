@@ -313,8 +313,17 @@ def wvsplitkrc_dispatch(n: int, k: int, m: int, cu_count: int) -> tuple[int, boo
         split-K workspace admit the shape at all.
 
     """
+    if not (
+        9 <= n <= 128 and m > 0 and m % 16 == 0 and k > 0
+        and k % 8 == 0 and k <= 2**31 - 1 - 2048
+        and 0 < cu_count <= (2**31 - 1) // 128
+        and max(n * k, m * k, n * m) < 2**31
+    ):
+        return 1, False
     # Next ^2 of n
     N_p2 = 1 << (n - 1).bit_length()
+    if N_p2 * k >= 2**31:
+        return 1, False
     # How many of 4 waves in a group can work on same 16 Ms at same time?
     # This reduces the Ms each group works on, i.e. increasing the CUs needed.
     GrpsShrB = min(N_p2 // 16, 4)
@@ -337,7 +346,13 @@ def wvsplitkrc_dispatch(n: int, k: int, m: int, cu_count: int) -> tuple[int, boo
     # Deterministic reduction stores one fp32 partial per (M, N, k-shard); all
     # of them must fit the split-K workspace.
     k_rnd = (k + 512 // chunkk - 1) // (512 // chunkk)
-    fits = N_p2 * m * k_rnd <= 128 * 1024 * 12 and CuNeeded <= cu_count
+    tile = 64 // GrpsShrB
+    useful_grid = ((m + tile - 1) // tile) * k_rnd
+    fits = (
+        N_p2 * m * k_rnd <= 128 * 1024 * 12
+        and CuNeeded <= cu_count
+        and useful_grid <= cu_count
+    )
     return chunkk, fits
 
 
@@ -559,7 +574,17 @@ def rocm_unquantized_gemm_impl(
 
     if use_skinny_reduce_counting:
         x_view = x.reshape(-1, x.size(-1)).contiguous()
-        return ops.wvSplitKrc(x_view, weight, cu_count, bias)
+        # The direct ABI validates dtype/device/row alignment and the actual
+        # guarded device's architecture. Decline incompatible operands here.
+        if (
+            x_view.device == weight.device
+            and x_view.dtype == weight.dtype
+            and x_view.shape[1] == k
+            and x_view.data_ptr() % 16 == weight.data_ptr() % 16 == 0
+            and (bias is None or (bias.device == x.device and swmmac_bias_compatible))
+            and getattr(torch.cuda.get_device_properties(x.device.index), "gcnArchName", "").split(":", 1)[0] == "gfx950"
+        ):
+            return ops.wvSplitKrc(x_view, weight, cu_count, bias)
 
     # aiter's triton gemm_a16w16 only accepts 2D activations
     if x.dim() == 2 and use_aiter_triton_gemm(n, m, k, x.dtype):
@@ -776,29 +801,10 @@ def cuda_unquantized_gemm(
 
 @functools.cache
 def warmup_rocm_skinny_gemm_workspaces(device: torch.device) -> None:
-    """Eagerly allocate wvSplitKrc's per-device split-K workspace pool.
+    """Compatibility hook: reduction-counting scratch is invocation-owned.
 
-    wvSplitKrc partitions one per-device allocation into `kWvSlots` slots
-    (csrc/rocm/skinny_gemms_wvsplitkrc.cu) and hands each stream one on first
-    use, so that two streams never share the split-K partials and counters.
-
-    The pool is otherwise created lazily on the first qualifying GEMM
-    (csrc/rocm/skinny_gemms_wvsplitkrc.cu), which can be the first real request — after
-    the KV cache backing buffer exists. If it landed in that segment's rounding
-    tail, it would pin the entire segment at engine shutdown; it could also land
-    inside a cudagraph capture, where it would be taken from the graph's private
-    pool and its zero-fill would become a replayed graph node.
+    No global workspace pool needs eager allocation before graph capture.
     """
-    from vllm.platforms.rocm import on_gfx950
-
-    if not on_gfx950():
-        return
-    try:
-        x = torch.zeros(16, 1024, dtype=torch.bfloat16, device=device)
-        weight = torch.zeros(32, 1024, dtype=torch.bfloat16, device=device)
-        ops.wvSplitKrc(x, weight, num_compute_units())
-    except Exception:
-        logger.debug("wvSplitKrc workspace warmup failed", exc_info=True)
 
 
 # Above this weight size, oneDNN's onednn_mm consistently matches or beats

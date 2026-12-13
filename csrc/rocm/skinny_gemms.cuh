@@ -1979,7 +1979,7 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
           unsigned int kOffcp = min__(K - A_CHUNK, k_str + kOff);
           for (unsigned int n = 0; n < N; n += CHUNKK * sprdN) {
             __builtin_amdgcn_global_load_lds(
-                (int*)(&A[min__(Kap * actlN - A_CHUNK,
+                (int*)(&A[min__(Kap * (actlN - 1) + K - A_CHUNK,
                                 kOffcp + Kap * (n / CHUNKK +
                                                 (N / CHUNKK) * (threadIdx.x /
                                                                 (64 / CHUNKK)) +
@@ -2092,11 +2092,13 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
     float2 f2[2];
     float4 f4;
   };
-  if (m + (threadIdx.x % 16) < M) {
-    int my_cntr;
-    int mindx = m + (threadIdx.x % 16);
-    int g_mindx = m * 4 + (threadIdx.x % 64);  // coalesced atomic reduction
-    scalar_t biases[N / NTILE / GrpsShrB][4] = {};
+  int my_cntr = -1;
+  int mindx = m + (threadIdx.x % 16);
+  int g_mindx = m * 4 + (threadIdx.x % 64);  // coalesced atomic reduction
+  int nindx_ = (threadIdx.x / 16) * 4 +
+               (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
+  int adr_ = mindx + M * nindx_ / 4;
+  if (mindx < M) {
     // Atomic add the output, read biases
     for (uint32_t nt = 0; nt < N / NTILE / GrpsShrB; nt++) {
       int g_nindx =
@@ -2120,14 +2122,13 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
     asm volatile("s_waitcnt vmcnt(0)" ::: "memory");
     __atomic_signal_fence(__ATOMIC_SEQ_CST);
 
-    int nindx_ = (0 + (threadIdx.x / 16) * 4) + 0 * NTILE +
-                 (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
-    int adr_ = mindx + M * nindx_ / 4;
     my_cntr = atomicAdd(&cntr[adr_], 1);
+  }
 
-    // make sure LDS is free for write out staging
-    if (DTRMNSTC) __syncthreads();
-
+  // All waves must arrive, including inactive output tiles.
+  if (DTRMNSTC) __syncthreads();
+  if (m + (threadIdx.x % 16) < M) {
+    scalar_t biases[N / NTILE / GrpsShrB][4] = {};
     // Update the complete counter
     flt4 vals[N / NTILE / GrpsShrB] = {};
     // If we're the last k-shard, read back the value and convert...

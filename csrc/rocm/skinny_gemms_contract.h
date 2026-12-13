@@ -60,4 +60,42 @@ inline int llmm1_threads(int64_t m, int64_t k, int64_t n,
   return static_cast<int>(rounded);
 }
 
+// Deterministic gfx950 reduction-counting launch. Preserve the old
+// conservative CU admission policy, but launch only the useful groups.
+struct RcGeometry {
+  int n_p2 = 0;
+  int chunkk = 0;
+  int grid = 0;
+  int64_t partials = 0;
+  int64_t counters = 0;
+};
+
+inline RcGeometry rc_geometry(int64_t m, int64_t k, int64_t n,
+                              int64_t activation_stride, int64_t cu_count,
+                              int64_t max_grid) {
+  if (n < 9 || n > 128 || m <= 0 || m % 16 || k <= 0 || k % 8 ||
+      k > index_limit - 2048 || activation_stride % 8 ||
+      cu_count <= 0 || cu_count > max_grid || cu_count > index_limit / 128 ||
+      !extent_fits(n, k, activation_stride) || !extent_fits(m, k, k) ||
+      !extent_fits(n, m, m)) {
+    return {};
+  }
+  int n_p2 = 16;
+  while (n_p2 < n) n_p2 *= 2;
+  if (!extent_fits(n_p2, k, activation_stride)) return {};
+  const int64_t groups = std::min(n_p2 / 16, 4);
+  const int64_t base_cus = ((m + 63) / 64) * ((k + 511) / 512) * groups;
+  if (base_cus > cu_count) return {};
+  const int chunkk = n_p2 != 16 && base_cus * 2 <= cu_count &&
+                     (k + 255) / 256 <= 11 ? 2 : 1;
+  const int64_t shard = 512 / chunkk;
+  const int64_t shards = (k + shard - 1) / shard;
+  const int64_t tile = 64 / groups;
+  const int64_t grid = ((m + tile - 1) / tile) * shards;
+  constexpr int64_t cap = 128 * 1024 * 12;
+  const int64_t stripe = n_p2 * m;
+  if (grid > cu_count || stripe > cap / shards) return {};
+  return {n_p2, chunkk, static_cast<int>(grid), stripe * shards, stripe / 4};
+}
+
 }  // namespace vllm::skinny_contract
