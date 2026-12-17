@@ -370,6 +370,7 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
     FP8_QK_DOTS: tl.constexpr,
     FP8_PV_DOTS: tl.constexpr,
     P_SCALE: tl.constexpr,
+    PHYSICAL_BLOCK_STRIDE: tl.constexpr,
 ) -> None:
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
@@ -421,21 +422,26 @@ def _qsa_sparse_paged_gqa_splitk_kernel(
             other=-1,
         )
         safe_token = tl.maximum(logical_token, 0)
-        logical_page = safe_token // PAGE_SIZE
-        page_offset = safe_token % PAGE_SIZE
-        valid = (
-            (request >= 0)
-            & (request < num_requests)
-            & (logical_token >= 0)
-            & (logical_page < PAGE_TABLE_WIDTH)
-        )
-        physical_page = tl.load(
-            block_table_ptr
-            + safe_request * stride_table_req
-            + tl.minimum(logical_page, PAGE_TABLE_WIDTH - 1),
-            mask=valid,
-            other=-1,
-        )
+        if PHYSICAL_BLOCK_STRIDE:
+            physical_page = safe_token // PHYSICAL_BLOCK_STRIDE
+            page_offset = safe_token % PHYSICAL_BLOCK_STRIDE
+            valid = (logical_token >= 0) & (page_offset < PAGE_SIZE)
+        else:
+            logical_page = safe_token // PAGE_SIZE
+            page_offset = safe_token % PAGE_SIZE
+            valid = (
+                (request >= 0)
+                & (request < num_requests)
+                & (logical_token >= 0)
+                & (logical_page < PAGE_TABLE_WIDTH)
+            )
+            physical_page = tl.load(
+                block_table_ptr
+                + safe_request * stride_table_req
+                + tl.minimum(logical_page, PAGE_TABLE_WIDTH - 1),
+                mask=valid,
+                other=-1,
+            )
         valid &= (physical_page >= 0) & (physical_page < num_cache_blocks)
         # physical_page * block stride can overflow int32 for large caches.
         safe_page = tl.maximum(physical_page, 0).to(tl.int64)
@@ -1241,6 +1247,8 @@ def qsa_sparse_paged_attention(
     block_table: torch.Tensor,
     token_to_req: torch.Tensor,
     out: torch.Tensor | None = None,
+    *,
+    physical_block_stride: int | None = None,
 ) -> torch.Tensor:
     """Run sparse GQA directly over paged bf16 or fp8 K/V caches."""
     if not q.is_cuda or not HAS_TRITON:
@@ -1253,6 +1261,8 @@ def qsa_sparse_paged_attention(
         raise ValueError("QSA sparse attention metadata has invalid shapes")
     if not all(k_cache.shape[:3]) or not all(block_table.shape):
         raise ValueError("QSA sparse attention cache and block table must be nonempty")
+    if physical_block_stride is not None and physical_block_stride < k_cache.shape[1]:
+        raise ValueError("Physical QSA block stride must cover the page")
     if logical_indices.shape[1] <= 0:
         raise ValueError("QSA sparse attention requires a positive selection width")
     if q.shape[2] != k_cache.shape[3] or q.shape[1] % k_cache.shape[2]:
@@ -1406,6 +1416,7 @@ def qsa_sparse_paged_attention(
         FP8_PV_DOTS=fp8_pv_dots,
         # P <= 1: the largest power of two below both e4m3 maxima (240, 448).
         P_SCALE=128.0 if fp8_pv_dots else 1.0,
+        PHYSICAL_BLOCK_STRIDE=physical_block_stride or 0,
         num_warps=partial_warps,
         num_stages=partial_stages,
     )
