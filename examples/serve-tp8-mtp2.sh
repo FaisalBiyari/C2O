@@ -3,13 +3,12 @@
 # C2O example launcher — TP8 + MTP:2 + C1 (the lab's decode-latency profile)
 # ============================================================================
 # Derived from the launcher the lab actually runs, with local paths removed.
-# Flags, env vars and ordering are preserved so the C2O levers engage the same
-# way they do in production.
+# Candidate: optimization knobs retained; CLI updated for the pinned upstream.
 #
 # Prerequisite: an environment whose `import vllm` resolves to THIS checkout
 # (editable install: `uv pip install -e .` from the repo root), on ROCm with
-# torch 2.13.0 / HIP 715 / hipBLASLt 100401 / gfx90a — see tunableop/README.md
-# for why the bundled algo cache is fingerprint-locked.
+# a native build matching this upstream revision and gfx90a. The historical
+# TunableOp cache is fingerprint-locked; regenerate it for a changed stack.
 #
 # Edit the three variables in CONFIG, then:  ./serve-tp8-mtp2.sh
 # Stop:   kill "$(cat /tmp/c2o-serve.pid)"
@@ -58,9 +57,9 @@ export C2O_FORCE_MM=1        # hybrid: M=1 -> wvSplitK, M>=2 -> tuned hipBLASLt
 # NOTE the filename is a GLOB PATTERN: torch expands "x.csv" -> "x?.csv", so
 # rank-suffixed files (tunableop-cache-gfx90a0.csv, ...1.csv, ...) merge too.
 # A single file works for all ranks because the cache is a per-rank superset.
-export PYTORCH_TUNABLEOP_ENABLED=1
+export PYTORCH_TUNABLEOP_ENABLED="${PYTORCH_TUNABLEOP_ENABLED:-1}"
 export PYTORCH_TUNABLEOP_TUNING=0
-export PYTORCH_TUNABLEOP_FILENAME="$C2O_ROOT/tunableop/tunableop-cache-gfx90a.csv"
+export PYTORCH_TUNABLEOP_FILENAME="${PYTORCH_TUNABLEOP_FILENAME:-$C2O_ROOT/tunableop/tunableop-cache-gfx90a.csv}"
 
 # --- ROCm / NCCL transport ---------------------------------------------------
 export HSA_ENABLE_SDMA=0
@@ -76,8 +75,9 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
 
 : > "$LOG"
 
-setsid nohup "$PY_BIN" -m vllm.entrypoints.openai.api_server \
-  --model "$MODEL" \
+# Keep the original Python API frontend for comparison.
+export VLLM_USE_RUST_FRONTEND=0
+setsid nohup "$PY_BIN" -m vllm.entrypoints.cli.main serve "$MODEL" \
   --served-model-name "$SERVED_NAME" \
   --trust-remote-code \
   --dtype bfloat16 \
@@ -89,7 +89,6 @@ setsid nohup "$PY_BIN" -m vllm.entrypoints.openai.api_server \
   --max-num-seqs 1 \
   --speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":2}" \
   --enable-chunked-prefill \
-  --mamba-cache-mode align \
   --attention-backend TRITON_ATTN \
   --port "$PORT" >> "$LOG" 2>&1 &
 echo $! > "$PIDFILE"

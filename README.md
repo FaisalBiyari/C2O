@@ -1,7 +1,7 @@
 <!-- markdownlint-disable MD001 MD041 -->
 <!-- FORK BANNER (C2O) -->
-> **This is a fork of [vllm-project/vllm](https://github.com/vllm-project/vllm), based on tag `v0.33.0`.**
-> **C2O (CDNA 2 Optimized vLLM)** adds env-gated decode-attention and small-M GEMM fast paths for gfx90a / MI250X: 9 files, +563 lines, no C++ changes.
+> **This is a fork of [vllm-project/vllm](https://github.com/vllm-project/vllm), source-integration candidate based on upstream `8b82db49` (historical release base `v0.33.0`).**
+> **C2O (CDNA 2 Optimized vLLM)** adds env-gated decode-attention and small-M GEMM fast paths for gfx90a / MI250X: with no C2O-specific C++ changes. Historical performance results do not qualify this candidate.
 > **See [FORK.md](FORK.md)** for the delta, environment variables, measured results and version history.
 
 <p align="center">
@@ -53,7 +53,7 @@ vLLM is flexible and easy to use with:
 - Tool calling and reasoning parsers
 - OpenAI-compatible API server, plus Anthropic Messages API and gRPC support
 - Efficient multi-LoRA support for dense and MoE layers
-- Support for NVIDIA GPUs, AMD GPUs, Intel GPUs, and x86/ARM/PowerPC CPUs. Additionally, diverse hardware plugins such as Google TPUs, Intel Gaudi, IBM Spyre, Huawei Ascend, Rebellions NPU, Apple Silicon, MetaX GPU, and more.
+- Support for NVIDIA GPUs, AMD GPUs, Intel GPUs, and x86/ARM/PowerPC CPUs. Additionally, diverse hardware plugins such as Google TPUs, Intel Gaudi, IBM Spyre, Huawei Ascend, Rebellions NPU, Apple Silicon, MetaX GPU, Iluvatar CoreX GPU, and more.
 
 vLLM seamlessly supports 200+ model architectures on Hugging Face, including:
 

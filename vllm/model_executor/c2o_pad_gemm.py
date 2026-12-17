@@ -80,7 +80,7 @@ def pad_gemm_fast_path(x, weight, bias, cu_count):
         return None
     if not (x.is_contiguous() and weight.is_contiguous()):
         return None
-    if bias is not None and not bias.is_contiguous():
+    if bias is not None and (bias.dim() != 1 or not bias.is_contiguous()):
         return None
     if _CENSUS_PATH is not None:
         global _CENSUS_N
@@ -91,7 +91,7 @@ def pad_gemm_fast_path(x, weight, bias, cu_count):
     # C2O v0.0.8-skinny: native-M Triton skinny GEMM (no padding needed).
     # Env C2O_SKINNY_GEMM=1; when the kernel declines (ineligible shape),
     # fall through to the row-pad path below.
-    if os.environ.get("C2O_SKINNY_GEMM", "0") == "1":
+    if bias is None and os.environ.get("C2O_SKINNY_GEMM", "0") == "1":
         from vllm.model_executor.c2o_skinny_gemm import skinny_gemm
 
         y = skinny_gemm(x, weight)

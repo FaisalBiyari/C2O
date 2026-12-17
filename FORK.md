@@ -3,13 +3,16 @@
 Fork of [`vllm-project/vllm`](https://github.com/vllm-project/vllm) carrying a small,
 measured set of optimizations for **CDNA2 / gfx90a (MI250X GCD)**.
 
-- **Base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0) — commit `4ba787ec9959e566d3b587a796dff07673324da5`
-- **Footprint in `vllm/`:** 9 files, +563 lines, −1 line. No C++/`csrc` changes
-  (`csrc/` is untouched across the entire delta) and no new dependencies. Supporting files
-  (`FORK.md`, `README.md`, `.gitignore`, `examples/`, `tunableop/`) are additive.
-- **Compare with upstream:** `https://github.com/vllm-project/vllm/compare/v0.33.0...FaisalBiyari:C2O:c2o`
-  (full upstream ancestry is retained — `git log` reaches the real vLLM history, so blame
-  and `git bisect` work across the base)
+- **Integration candidate:** upstream main commit
+  [`8b82db49`](https://github.com/vllm-project/vllm/commit/8b82db49e2bddc884ccad9dafb15a45976b705a4)
+  pinned on 2026-12-18 (Riyadh time). **Not hardware-qualified.**
+- **Historical base:** upstream tag [`v0.33.0`](https://github.com/vllm-project/vllm/tree/v0.33.0)
+  (`4ba787ec9959e566d3b587a796dff07673324da5`).
+- **History preserved:** previous C2O head `4e8b03542f80c4bf5ee86a91e5a4e7515cbd98f1`
+  and upstream commit are merge parents. The exact 20-commit C2O delta was identified
+  against the release tag, not against the divergent main merge-base.
+- **Footprint:** C2O-specific changes remain Python, documentation, examples, and
+  the existing TunableOp cache; upstream itself changes native libraries and dependencies.
 - **License:** Apache-2.0 (unchanged from upstream)
 
 ## Repository layout (important)
@@ -20,7 +23,8 @@ upstream so the **"Sync fork"** feature works.
 | Branch | Content |
 |---|---|
 | `c2o` **(default)** | The C2O line: upstream `v0.33.0` (`4ba787e`) + C2O commits |
-| `main` | Verbatim copy of upstream `main` — reserved for 1-click **Sync fork** |
+| `main` | Verbatim upstream mirror — reserved for sync |
+| `integration/upstream-2026-12-18-8b82db49` | Pinned upstream + reconciled C2O delta — candidate only |
 | `dev/v0.0.3-decode-kernel` | Abandoned custom decode kernel (dead end, preserved) |
 
 Two supporting directories carry what a plain clone needs to reproduce the lab result:
@@ -33,26 +37,45 @@ the fork without touching the C2O line. The historical base is the `v0.33.0` **r
 have a common ancestor (`4135590ffe0119dab806d78a7eee6dff3be2618e`) but diverged; 12
 release-line commits are not in main's ancestry. This distinction is important for porting.
 
-As of 2026-12-13, the C2O delta before this documentation correction comprised 19 commits
-across 17 files relative to `v0.33.0`. To upgrade, sync `main`, then start an integration
-branch from the existing C2O head and explicitly replay only the C2O delta onto the
-pinned upstream head (for example, `git rebase --onto origin/main 4ba787e` on the local
-integration branch, not on the protected `c2o` ref). Alternatively, construct a reviewed
-merge that preserves both histories and ports the C2O delta to the upstream tree. Do not
-blindly replay the release-only commits or force-push the stable branch. Resolve source
-and API conflicts, check native ABI compatibility, and qualify correctness and performance
-before promoting any candidate. Updating `main` alone does not update `c2o`.
+The historical delta is 20 commits across 17 files relative to `v0.33.0`.
+This candidate ports that delta onto the pinned main tree and retains both
+histories; the 12 release-only commits remain in history, not blindly replayed
+into the new source. The production branch and historical tags are not replaced.
 
-> **Why the base is v0.33.0.** The lab ran the `vllm-0.33.0+rocm100` wheel. Its Python
-> source was verified **byte-identical to upstream tag `v0.33.0` across all 3038 compared
-> `.py` files**, so the C2O delta re-bases onto upstream cleanly, with no ROCm-patch noise.
+### Integration changes and promotion gate
+
+- All five GEMM modules, measured dispatch tables, both launch profiles and the
+  original TunableOp CSV are retained. GEMM hooks now engage on gfx90a GPU tensors
+  only, respect bias/dtype eligibility, and preserve upstream's L3 weight guard
+  on fallbacks. Enabled C2O choices are evaluated before that guard on gfx90a.
+- Split-KV remains 256 by default on gfx90a; other devices keep upstream's
+  default/adaptive scratch sizing. An explicit power-of-two segment override
+  disables the conflicting adaptive 16/64 reshape. Both prefill and decode knobs
+  remain available; upstream batch-invariant launches are not overridden.
+- The deleted legacy GPU runner's long-context policy is ported to Model Runner V2's
+  `dispatch_cg_and_sync_dp(need_eager=...)`, using scheduled host-state indices.
+  The threshold is off by default and dummy/capture batches are left alone.
+- The examples use the current serve CLI and Python frontend. Upstream removed
+  `--mamba-cache-mode align`; prefix caching remains enabled and hybrid Mamba
+  block alignment is now handled by current upstream configuration.
+- **ABI:** use a source build or precompiled native artifacts matching the pinned
+  upstream commit, torch, ROCm and gfx90a. Do not overlay this candidate on the
+  v0.33.0 wheel. The previously tuned CSV is historical and must be revalidated
+  or regenerated for the new stack.
+- **Required on MicroAI before promotion:** native gfx90a build and imports;
+  numerical GEMM/attention comparisons with C2O off/on; TP8 BF16 MTP=0 and
+  MTP=2 generation and graph capture/replay; long-context thresholds;
+  prefix-cache correctness and 1K/64K/128K/240K throughput/TTFT/ITL A/B against
+  the historical release. Check the complete launch help and actual engagement
+  logs. No GPU evaluation or native build was available for this source port.
+
+Do not interpret historical measurements below as results on the candidate.
 
 ---
 
 ## What it changes
 
-Two mechanisms. Both are **source-level and env-gated**, so an untouched install behaves
-like stock vLLM.
+The source-level mechanisms are unchanged in intent. On gfx90a, segment tuning is on by default; other C2O optimizations are env-gated.
 
 ### 1. Decode attention — split-KV segment tuning
 
@@ -95,12 +118,13 @@ Every path returns `None` when ineligible, so the caller falls through to stock
 `rocBLAS`/`wvSplitK` unchanged. Engagement counters log each decision so you can **prove** a fast path is live rather than
 assuming it.
 
-> ⚠️ **There is no runtime architecture check.** "gfx90a" appears in docstrings and in the
+> **Historical release:** there was no runtime architecture check. "gfx90a" appears in docstrings and in the
 > measured dispatch table, but nothing inspects `gcnArchName`. The levers are opt-in
 > precisely because they are *tuned for* MI250X, not *guarded against* other hardware:
 > `c2o_smm`/`c2o_skinny_gemm` also accumulate internally in fp32 and store **bf16**
 > regardless of input dtype. Enabling them on an unmeasured architecture is unvalidated —
 > prefer a numerical spot-check (`temperature=0` output compare) before trusting throughput.
+> The integration candidate adds a gfx90a GPU dispatch guard and bias/dtype checks.
 
 ---
 
@@ -111,7 +135,7 @@ behaviour or `0`.
 
 | Variable | Default | Effect |
 |---|---|---|
-| `C2O_ATTN_SEGMENTS` | `256` | Parallel softmax segments for decode split-KV (stock = 16) |
+| `C2O_ATTN_SEGMENTS` | `256` on gfx90a, upstream on other devices | Parallel softmax segments for decode split-KV (stock = 16) |
 | `C2O_ATTN_TILE` | unset | Decode tile size override (decode only: `max_seqlen_q ≤ 1`) |
 | `C2O_ATTN_WARPS` | unset | Decode launch warps |
 | `C2O_ATTN_STAGES` | unset | Decode launch stages |
@@ -126,7 +150,7 @@ behaviour or `0`.
 | `C2O_FORCE_MM` | `0` | Hybrid: M≥2 → TunableOp-tuned hipBLASLt, M=1 → v0.0.8 path |
 | `C2O_SMALLM_VERBOSE` | `0` | Log dispatch decisions per (N,K,M) once |
 | `C2O_SHAPE_CENSUS` | unset | Write a GEMM shape census to this path |
-| `C2O_EAGER_LCTX_TOKENS` | `0` | Drop below a token threshold out of the CUDA-graph path |
+| `C2O_EAGER_LCTX_TOKENS` | `0` | Force non-graph dispatch when the conservative batch context bound exceeds this threshold |
 
 Full lab production profile (matches both v0.11.0 launchers):
 
@@ -152,7 +176,7 @@ export C2O_SMALLM_VERBOSE=1  # one-line dispatch decision log per (N,K,M); drop 
 
 ---
 
-## Results (8× MI250X GCD, TP8, bf16)
+## Historical results (8× MI250X GCD, TP8, bf16; v0.33.0 base)
 
 | Stage | Measurement |
 |---|---|
@@ -214,18 +238,13 @@ which value wins per key.
 
 ## Build & run
 
-The C2O delta is **pure Python**, so the cheap documented path works — it reuses the
-prebuilt ROCm libraries and installs the checkout in develop mode:
+For this **candidate**, follow the pinned upstream [ROCm build instructions](docs/getting_started/installation/gpu.rocm.inc.md)
+and target `gfx90a`. Use a separate environment and do not replace the existing
+production venv. Install or build matching native artifacts before running examples.
+The C2O delta is pure Python, but the upstream changes are not.
 
-```bash
-git clone https://github.com/FaisalBiyari/C2O.git
-cd C2O && git checkout c2o          # or: git checkout c2o-v0.11.0
-# set up the ROCm environment per docs/getting_started/installation/gpu.rocm.inc.md, then:
-VLLM_USE_PRECOMPILED=1 python3 setup.py develop
-```
-
-Use a full source build (`uv pip install -e . --no-build-isolation`) only if you also change
-C++/HIP code — C2O does not. See the PYTHONPATH overlay below, which is what the lab uses.
+The historical `c2o-v0.11.0` tag can still be checked out and run in the original
+validated ROCm environment.
 
 ### Reproducing the lab configuration
 
@@ -243,12 +262,10 @@ checkout and that the C2O modules import — it fails loudly instead of silently
 stock vLLM. `tunableop/README.md` explains the algorithm cache, its hardware fingerprint
 lock, and how to generate your own for a different GPU or ROCm version.
 
-The lab instead runs these trees as a **PYTHONPATH overlay** on a stock wheel — cheaper
-than a full rebuild and good enough for A/B work:
+The lab historically used a PYTHONPATH overlay on the matching v0.33.0 wheel.
+That arrangement is **not** safe with this newer upstream tree unless every native
+artifact is from the exact pinned source/compatible dependency stack.
 
-```bash
-mkdir overlay && ln -s "$PWD/vllm" overlay/vllm
-PYTHONPATH="$PWD/overlay" python -m vllm.entrypoints.openai.api_server ...
-```
-
-Because the delta is env-gated, set the variables above to engage the fast paths.
+The examples retain the historical TunableOp defaults; use
+`PYTORCH_TUNABLEOP_FILENAME` for a newly validated cache, or set
+`PYTORCH_TUNABLEOP_ENABLED=0` for untuned qualification runs.

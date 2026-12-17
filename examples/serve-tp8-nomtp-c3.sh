@@ -47,9 +47,9 @@ export C2O_SMALLM_VERBOSE=1
 export C2O_FORCE_MM=1
 
 # --- TunableOp ---------------------------------------------------------------
-export PYTORCH_TUNABLEOP_ENABLED=1
+export PYTORCH_TUNABLEOP_ENABLED="${PYTORCH_TUNABLEOP_ENABLED:-1}"
 export PYTORCH_TUNABLEOP_TUNING=0
-export PYTORCH_TUNABLEOP_FILENAME="$C2O_ROOT/tunableop/tunableop-cache-gfx90a.csv"
+export PYTORCH_TUNABLEOP_FILENAME="${PYTORCH_TUNABLEOP_FILENAME:-$C2O_ROOT/tunableop/tunableop-cache-gfx90a.csv}"
 
 # --- ROCm / NCCL transport ---------------------------------------------------
 export HSA_ENABLE_SDMA=0
@@ -63,8 +63,9 @@ export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-0,1,2,3,4,5,6,7}"
 
 : > "$LOG"
 
-setsid nohup "$PY_BIN" -m vllm.entrypoints.openai.api_server \
-  --model "$MODEL" \
+# Keep the original Python API frontend for comparison.
+export VLLM_USE_RUST_FRONTEND=0
+setsid nohup "$PY_BIN" -m vllm.entrypoints.cli.main serve "$MODEL" \
   --served-model-name "$SERVED_NAME" \
   --trust-remote-code \
   --dtype bfloat16 \
@@ -75,7 +76,6 @@ setsid nohup "$PY_BIN" -m vllm.entrypoints.openai.api_server \
   --max-num-batched-tokens 16384 \
   --max-num-seqs 3 \
   --enable-chunked-prefill \
-  --mamba-cache-mode align \
   --attention-backend TRITON_ATTN \
   --port "$PORT" >> "$LOG" 2>&1 &
 echo $! > "$PIDFILE"
