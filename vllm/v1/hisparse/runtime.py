@@ -1176,6 +1176,20 @@ class HiSparseCacheHandle:
         self.mirror_slot_mapping: torch.Tensor | None = None
         self.submit_layer_mirror: Callable[[], None] | None = None
 
+        # gfx90a port compat (mainline 8b82db49 renames; C2O amd
+        # qsa_hisparse.py targets the mainline attribute names):
+        # all_context_pages_resident -> all_context_pages_on_device,
+        # source_block_table -> host_block_table. Read-only aliases.
+
+    @property
+    def all_context_pages_on_device(self) -> bool:
+        return self.all_context_pages_resident
+
+    @property
+    def host_block_table(self) -> torch.Tensor | None:
+        return self.source_block_table
+
+
     def unbind_cache(self) -> None:
         """Detach KV storage and per-binding metadata, retaining the index group."""
         self._reset_binding_state()
