@@ -650,8 +650,15 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
                 self.kv_cache_torch_dtype != torch.bfloat16
             ):
                 raise ValueError("AMD QSA HiSparse requires BF16 model and KV cache")
-            if not model_config.enforce_eager:
-                raise ValueError("AMD QSA HiSparse requires --enforce-eager")
+            # H8 (2026-12-18): the enforce-eager guard from the candidate
+            # campaign era is lifted for the v0.35.0 release port. The release
+            # HiSparse runtime is graph-aware: finish_kv_update() skips the
+            # host mirror under CUDAGraphMode.FULL, and vllm/v1/worker/gpu/
+            # c2o_lctx.py provides the long-context graph bypass
+            # (C2O_EAGER_LCTX_TOKENS). The legacy C32 campaign on this host
+            # ran this model graph-captured (stage13-graph artifacts).
+            # Capture correctness + T-gate accuracy verification gate any
+            # further use; see HANDOFF-2026-12-18.md.
             if vllm_config.speculative_config is not None:
                 raise ValueError("AMD QSA HiSparse currently requires MTP disabled")
             if model_config.max_model_len > 524288:
