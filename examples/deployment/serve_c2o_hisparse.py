@@ -196,6 +196,10 @@ def main() -> None:
         "--engram-config", '{"cpu_offload":true,"embedding_across_dp":false,'
         '"dp_shared_memory":false}',
         "--seed", "123",
+        # A/B + profiling pass-through (C2O tooling): space-separated extra
+        # serve args, e.g. "--profiler-config.profiler=torch
+        # --profiler-config.torch_profiler_dir=/abs/path".
+        *os.environ.get("HISPARSE_SERVE_EXTRA_ARGS", "").split(),
     ])
     serve_args.numa_bind_nodes = nodes
     if args.context > 262144:
