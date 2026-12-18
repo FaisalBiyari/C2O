@@ -188,8 +188,17 @@ def main() -> None:
         "--scheduler-reserve-full-isl",
         "--disable-custom-all-reduce",
         "--gpu-memory-utilization", "0.85",
-        *([] if os.environ.get("HISPARSE_SERVE_EAGER", "1") == "0"
-           else ["--enforce-eager"]),
+        # H8 verified default (2026-12-18): full decode graphs of the EAGER
+        # model (mode=0: no inductor fusion -> token-identical to the eager
+        # baseline; FULL_DECODE_ONLY: decode graph, prefill eager).
+        # T-gate 16/16 + 21.07 ms/step (47.1 t/s) vs 123.59 ms eager.
+        # HISPARSE_SERVE_EAGER=1 restores the eager baseline;
+        # HISPARSE_SERVE_COMPILE_ARGS overrides the compile/cudagraph args.
+        *([] if os.environ.get("HISPARSE_SERVE_EAGER", "0") == "1"
+           else os.environ.get(
+               "HISPARSE_SERVE_COMPILE_ARGS",
+               "--compilation-config.mode=0 "
+               "--compilation-config.cudagraph_mode=FULL_DECODE_ONLY").split()),
         "--language-model-only",
         "--no-enable-prefix-caching",
         "--numa-bind",
