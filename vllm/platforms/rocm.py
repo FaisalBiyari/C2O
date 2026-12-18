@@ -685,10 +685,22 @@ class RocmPlatform(Platform):
         # Import ROCm-specific extension
         with contextlib.suppress(ImportError):
             import vllm._rocm_C  # noqa: F401
+        # HiSparse + cache ops register when _C_stable_libtorch is imported
+        # (mirror of platforms/cuda.py import_kernels; see gfx90a port).
+        try:
+            import vllm._C_stable_libtorch  # noqa: F401
+        except ImportError as e:
+            logger.warning_once(
+                "Failed to import from vllm._C_stable_libtorch: %s", repr(e)
+            )
 
     @classmethod
     def check_runner_kv_caches_multi_layer(cls) -> None:
         pass
+
+    @classmethod
+    def get_hisparse_backend_cls(cls) -> str | None:
+        return "vllm.v1.hisparse.backend.ROCmHiSparseBackend"
 
     @classmethod
     def is_pin_memory_available(cls) -> bool:
