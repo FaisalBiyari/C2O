@@ -46,7 +46,14 @@ class Qwen4ExpROCmQSAHiSparseMetadata(Qwen4ExpQSAMetadata):
 
 
 class Qwen4ExpROCmQSAHiSparseMetadataBuilder(Qwen4ExpQSAMetadataBuilder):
-    _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.NEVER
+    # H8 (2026-12-18): NEVER (candidate-era fail-closed) raised to
+    # UNIFORM_BATCH. The release HiSparse runtime is graph-aware
+    # (in_piecewise_cudagraph() fallbacks, side-stream staging, event
+    # handling), and the decode path is device-side static-shape triton.
+    # Validated under mode=0 (no inductor fusion -> numerically identical
+    # to eager) + FULL_DECODE_ONLY capture; T-gate 16/16 is the acceptance
+    # gate. See HANDOFF-2026-12-18.md.
+    _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.UNIFORM_BATCH
     supports_draft_decode_metadata_update = False
 
     def __init__(
