@@ -86,7 +86,24 @@ from .qsa import Qwen4ExpQSAAttention
 
 # Transformers v5.18 renamed `qwen_sparse_attention` to `indexed_attention`
 # TODO: Delete qwen_... once Transformers 5.18.0 is the minimum required version.
-_QSA_LAYER_TYPES = ("qwen_sparse_attention", "indexed_attention")
+_QSA_LAYER_TYPES = (
+    "qwen_sparse_attention",
+    "indexed_attention",
+    "full_attention",
+)
+
+
+def _qsa_layer_type(layer_type: str) -> str:
+    """Normalize Qwen4-Exp layer naming at the amd-path boundary.
+
+    The Flash Next checkpoint labels its QSA/indexer layers
+    ``"full_attention"`` (every ``full_attention_interval``-th layer, carrying
+    the ``indexer_*`` config); the qwen4_exp platform paths and tests refer to
+    them as ``"indexed_attention"``. Both names mean the same layer here.
+    """
+    if layer_type == "full_attention":
+        return "indexed_attention"
+    return layer_type
 
 
 def without_modelopt_fp4(
@@ -194,6 +211,7 @@ class Qwen4ExpDecoderLayer(nn.Module):
         config: Qwen4ExpTextConfig = vllm_config.model_config.hf_text_config
         quant_config = vllm_config.quant_config
 
+        layer_type = _qsa_layer_type(layer_type)
         self.config = config
         self.layer_type = layer_type
         # MoE SP also enables HC SP, while HC SP can be enabled independently.

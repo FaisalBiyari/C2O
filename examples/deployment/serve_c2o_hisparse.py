@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+"""Fail-closed preflight and native API launcher for the gfx90a Flash Next candidate.
+
+Starts nothing unless --launch is passed. The full C32 profile is experimental.
+"""
+
+import argparse
+import json
+import math
+import os
+import resource
+import shutil
+from collections import Counter
+from pathlib import Path
+
+GIB = 2**30
+TP = 8
+PLE_GIB = 95.37
+RESERVE_GIB = 128
+
+
+def read_memory_field(path: Path, field: str) -> int:
+    for line in path.read_text().splitlines():
+        if f"{field}:" in line:
+            return int(line.split(f"{field}:", 1)[1].split()[0]) * 1024
+    raise ValueError(f"{field} is absent from {path}")
+
+
+def available_ram() -> int:
+    """Use MemAvailable and any effective cgroup-v2 memory ceiling."""
+    available = read_memory_field(Path("/proc/meminfo"), "MemAvailable")
+    cgroup_root = Path("/sys/fs/cgroup")
+    for line in Path("/proc/self/cgroup").read_text().splitlines():
+        if line.startswith("0::"):
+            cgroup = cgroup_root / line[3:].lstrip("/")
+            if not cgroup.exists():
+                cgroup = cgroup_root
+            for node in (cgroup, *cgroup.parents):
+                if not node.is_relative_to(cgroup_root):
+                    break
+                limit = node / "memory.max"
+                used = node / "memory.current"
+                if limit.is_file() and used.is_file():
+                    cap = limit.read_text().strip()
+                    if cap != "max":
+                        available = min(available, int(cap) - int(used.read_text()))
+    return max(0, available)
+
+
+def memory_plan(config: dict, context: int, concurrency: int) -> dict:
+    if config.get("architectures") != ["Qwen4ExpForConditionalGeneration"]:
+        raise ValueError("Expected the local Flash Next target checkpoint")
+    text = config["text_config"]
+    if (
+        sum(1 for lt in text.get("layer_types", [])
+            if lt in ("indexed_attention", "full_attention")) != 12
+        or text.get("indexer_budget") != 2048
+        or text.get("indexer_compress_ratio") != 4
+        or text.get("head_dim") != 256
+        or text.get("num_attention_heads") != 24
+    ):
+        raise ValueError("Expected the 12-layer, 2048/4, D=256 QSA geometry")
+    heads = int(text["num_key_value_heads"])
+    if heads <= 0 or (TP % heads and heads % TP):
+        raise ValueError("The checkpoint's KV heads do not match TP8")
+    rank_heads = max(1, heads // TP)
+    if rank_heads != 1:
+        raise ValueError("Expected exactly one KV head per TP rank")
+    row_bytes = 2 * 2 * 256 * rank_heads
+    payload = context * concurrency * 12 * TP * row_bytes
+    # One historical 1.5625% pool margin, including spare/COW pages.
+    physical = math.ceil(payload * 65 / 64 / GIB)
+    # Upstream sizes GQA by unique heads, not physically replicated heads.
+    logical = physical * heads / (TP * rank_heads)
+    return {
+        "context": context,
+        "concurrency": concurrency,
+        "rank_heads": rank_heads,
+        "physical_payload_gib": payload / GIB,
+        "physical_main_pool_gib": physical,
+        "logical_host_pool_gib": logical,
+        "ple_planning_gib": PLE_GIB,
+        "reserve_gib": RESERVE_GIB,
+        "minimum_available_gib": physical + PLE_GIB + RESERVE_GIB,
+    }
+
+
+def verify_host(plan: dict, nodes: list[int]) -> None:
+    if len(nodes) != TP or any(node < 0 for node in nodes):
+        raise ValueError("Need one NUMA node per visible gfx90a device")
+    if shutil.which("numactl") is None:
+        raise ValueError("numactl is required for strict worker placement")
+    available = available_ram()
+    if available < plan["minimum_available_gib"] * GIB:
+        raise ValueError(
+            f"RAM gate: {available / GIB:.2f} GiB available; "
+            f"need {plan['minimum_available_gib']:.2f} GiB"
+        )
+    # Private pools: do not count one host copy shared across ranks. Include
+    # PLE and a per-worker planning reserve in the node gate.
+    per_rank = plan["minimum_available_gib"] / TP * GIB
+    for node, ranks in Counter(nodes).items():
+        free = read_memory_field(
+            Path(f"/sys/devices/system/node/node{node}/meminfo"), "MemFree"
+        )
+        if free < per_rank * ranks:
+            raise ValueError(
+                f"NUMA node {node}: {free / GIB:.2f} GiB free; "
+                f"need {per_rank * ranks / GIB:.2f} GiB for {ranks} workers. "
+                "Do not launch until the placement plan fits."
+            )
+    soft, _ = resource.getrlimit(resource.RLIMIT_MEMLOCK)
+    if soft != resource.RLIM_INFINITY and soft < per_rank:
+        raise ValueError("Raise the worker memlock limit before launching")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", required=True, type=Path)
+    parser.add_argument("--context", type=int, default=8192)
+    parser.add_argument("--concurrency", type=int, default=1)
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--launch", action="store_true")
+    args = parser.parse_args()
+    if not 1 <= args.context <= 524288 or not 1 <= args.concurrency <= 32:
+        parser.error("context must be 1..524288 and concurrency must be 1..32")
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be 1..65535")
+    config = json.loads((args.model / "config.json").read_text())
+    plan = memory_plan(config, args.context, args.concurrency)
+    print(json.dumps(plan, indent=2), flush=True)
+
+    # Native Python frontend preserves the importable HF override callable.
+    os.environ["VLLM_USE_RUST_FRONTEND"] = "0"
+    os.environ["VLLM_WORKER_MULTIPROC_METHOD"] = "spawn"
+
+    import torch
+
+    from vllm.platforms import current_platform
+    from vllm.v1.hisparse.backend import get_hisparse_backend
+
+    if not current_platform.is_rocm() or torch.cuda.device_count() != TP:
+        raise ValueError("This profile requires exactly eight visible ROCm GCDs")
+    for i in range(TP):
+        props = torch.cuda.get_device_properties(i)
+        if props.gcnArchName.split(":")[0] != "gfx90a":
+            raise ValueError(f"Visible device {i} is not gfx90a")
+        free, total = torch.cuda.mem_get_info(i)
+        if free < total * 0.85 or total - total * 0.85 < 4 * GIB:
+            raise ValueError(f"GPU {i} fails the HBM preflight reserve")
+    get_hisparse_backend().check_available()
+    nodes = current_platform.get_all_device_numa_nodes()
+    if nodes is None:
+        raise ValueError("GPU-to-NUMA topology unavailable")
+    verify_host(plan, nodes)
+    print(f"PREFLIGHT_PASS nodes={nodes}; no capacity qualification implied")
+    if not args.launch:
+        return
+
+    from vllm.entrypoints.cli.serve import ServeSubcommand
+    from vllm.entrypoints.common.cli_args import make_arg_parser
+    from vllm.models.qwen4_exp.amd.hisparse_profile import apply_512k_override
+    from vllm.utils.argparse_utils import FlexibleArgumentParser
+
+    connector = {
+        "kv_connector": "HiSparseConnector",
+        "kv_role": "kv_both",
+        "kv_connector_extra_config": {
+            "host_pool_gib": plan["logical_host_pool_gib"],
+        },
+    }
+    serve_parser = make_arg_parser(FlexibleArgumentParser())
+    serve_args = serve_parser.parse_args([
+        str(args.model),
+        "--host", "127.0.0.1",
+        "--port", str(args.port),
+        "--dtype", "bfloat16",
+        "--kv-cache-dtype", "bfloat16",
+        "--tensor-parallel-size", str(TP),
+        "--distributed-executor-backend", "mp",
+        "--max-model-len", str(args.context),
+        "--max-num-seqs", str(args.concurrency),
+        "--max-num-batched-tokens", "16384",
+        "--long-prefill-token-threshold", "400",
+        "--no-async-scheduling",
+        "--enable-chunked-prefill",
+        "--scheduler-reserve-full-isl",
+        "--disable-custom-all-reduce",
+        "--gpu-memory-utilization", "0.85",
+        "--enforce-eager",
+        "--language-model-only",
+        "--no-enable-prefix-caching",
+        "--numa-bind",
+        "--kv-transfer-config", json.dumps(connector),
+        "--engram-config", '{"cpu_offload":true,"embedding_across_dp":false,'
+        '"dp_shared_memory":false}',
+        "--seed", "123",
+    ])
+    serve_args.numa_bind_nodes = nodes
+    if args.context > 262144:
+        serve_args.hf_overrides = apply_512k_override
+    command = ServeSubcommand()
+    command.validate(serve_args)
+    command.cmd(serve_args)
+
+
+if __name__ == "__main__":
+    main()

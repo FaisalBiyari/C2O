@@ -259,3 +259,6 @@ csrc/cpu/cpu_attn_dispatch_generated.h
 /.rocm-version/
 /.rocm-wheel/
 /.rocm-kernel-map/
+
+# C2O: ship the TunableOp algorithm cache (upstream ignores *.csv globally)
+!tunableop/tunableop-cache-gfx90a0.csv

@@ -487,7 +487,23 @@ def rocm_unquantized_gemm_impl(
 
         return linear_batch_invariant(x, weight, bias)
 
-    from vllm.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_rdna4
+    from vllm.platforms.rocm import (
+        on_gfx1x,
+        on_gfx9,
+        on_gfx11,
+        on_gfx90a,
+        on_gfx950,
+        on_rdna4,
+    )
+
+    # C2O GEMV stores bf16 and has no bias input. Keep other cases on upstream.
+    if on_gfx90a() and x.is_cuda and bias is None:
+        from vllm.model_executor.c2o_gemv import gemv_fast_path
+
+        y = gemv_fast_path(x, weight)
+        if y is not None:
+            logger.info_once("C2O v0.0.3-gemm: Triton M=1 GEMV fast path ACTIVE")
+            return y
 
     n = x.numel() // x.size(-1)
     m = weight.shape[0]
@@ -569,7 +585,6 @@ def rocm_unquantized_gemm_impl(
         and (bias is None or bias.is_contiguous())
         and (m == 1 or m > 8)
         and 0 < n <= 5
-        and lmhead_skinny_guard_permits(weight, n)
     )
 
     use_llmm1 = (
@@ -581,7 +596,45 @@ def rocm_unquantized_gemm_impl(
         and k <= 8192
     )
 
-    if use_wvsplitk:
+    # C2O's measured CDNA2 choices take priority over the upstream memory-side
+    # L3 weight cap (tuned for MI3xx). Preserve that cap for all fallbacks.
+    if use_wvsplitk and on_gfx90a() and x.is_cuda:
+        from vllm.model_executor import c2o_smallm_dispatch as _smm
+
+        backend = _smm.backend_for(n, k, m)
+        if (
+            backend == "tri"
+            and x.dim() == 2
+            and x.dtype == weight.dtype == torch.bfloat16
+            and bias is None
+        ):
+            from vllm.model_executor import c2o_smm
+
+            y = c2o_smm.smm_gemm(x, weight)
+            if y is not None:
+                return y.reshape(*x.shape[:-1], weight.shape[0])
+        if backend == "mm":
+            if _smm._FORCE_MM and (m, n) not in _smm._mmseen:
+                _smm._mmseen.add((m, n))
+                print(
+                    f"[C2O-MM] N={m} M={n} contig={x.is_contiguous()} "
+                    f"stride={tuple(x.stride())} shape={tuple(x.shape)}",
+                    flush=True,
+                )
+            return torch.nn.functional.linear(x, weight, bias)
+        if backend == "wvK":
+            x_view = x.reshape(-1, x.size(-1)).contiguous()
+            out = ops.wvSplitK(weight, x_view, cu_count, bias)
+            return out.reshape(*x.shape[:-1], weight.shape[0])
+
+        from vllm.model_executor.c2o_pad_gemm import pad_gemm_fast_path
+
+        y = pad_gemm_fast_path(x, weight, bias, cu_count)
+        if y is not None:
+            logger.info_once("C2O v0.0.8: wvSplitK row-pad fast path ACTIVE")
+            return y.reshape(*x.shape[:-1], weight.shape[0])
+
+    if use_wvsplitk and lmhead_skinny_guard_permits(weight, n):
         # The skinny kernels assume contiguous K elements. A shape-preserving
         # reshape can retain a transposed activation's non-contiguous strides.
         # Note: Only build that view inside the branches that consume it.

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """High-Performance Triton-only Attention layer."""
 
+import os
 from dataclasses import dataclass, replace
 from typing import ClassVar
 
@@ -56,7 +57,35 @@ logger = init_logger(__name__)
 
 # constants
 MIN_LAUNCH_GRID_SIZE_2D = 128  # Minimum launch grid size of 2D kernel
-NUM_PAR_SOFTMAX_SEGMENTS = 16  # Number of parallel tiled softmax segments
+
+
+# C2O v0.0.1a: env-tunable (stock default 16).
+# C2O v0.0.2: gfx90a default 256 (other hardware retains upstream 16).
+# Isolated kernel microbench (2026-11-15): the 3D flash-decode grid is
+# (1, num_kv_heads, num_segments), so segment count IS the CTA count.
+# Per-layer KV streaming scales ~linearly with CTAs: 64 seg = 589 GB/s,
+# 128 = 803, 256 = 964 GB/s (63% of the 1533 GB/s boosted HBM ceiling);
+# 512/1024 regressed (per-CTA work too small).
+# In-server (8x MI250 GCD, Qwen3.8-27B TP8, 240K decode):
+#   stock 16 seg: 25.64 t/s | v0.0.1 64 seg: 50.45 t/s | v0.0.2 256 seg: 60.81 t/s
+# TILE=16 / num_warps=4 remain the stock defaults (tuned, optimal).
+# Env override retained for A/B work.
+def _c2o_softmax_segments() -> int:
+    override = os.environ.get("C2O_ATTN_SEGMENTS")
+    if override is not None:
+        segments = int(override)
+    elif current_platform.is_rocm():
+        from vllm.platforms.rocm import on_gfx90a
+
+        segments = 256 if on_gfx90a() else 16
+    else:
+        segments = 16
+    if segments <= 0 or segments & (segments - 1):
+        raise ValueError("C2O_ATTN_SEGMENTS must be a positive power of two")
+    return segments
+
+
+NUM_PAR_SOFTMAX_SEGMENTS = _c2o_softmax_segments()
 
 
 @dataclass
@@ -154,12 +183,26 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
         # requests (K=3/5, 8 q / 1 KV head, 2k-128k context) 64 segments were
         # faster or within 6% at 2k, and 1.1-3.6x faster from 8k up.
         self.max_seqs_64_segments = 0
-        if current_platform.is_cuda() and current_platform.is_device_capability(
-            (12, 0)
+        use_adaptive_segments = (
+            NUM_PAR_SOFTMAX_SEGMENTS == 16 and "C2O_ATTN_SEGMENTS" not in os.environ
+        )
+        if (
+            use_adaptive_segments
+            and current_platform.is_cuda()
+            and current_platform.is_device_capability((12, 0))
         ):
             self.max_seqs_64_segments = (current_platform.num_compute_units() - 1) // (
                 NUM_PAR_SOFTMAX_SEGMENTS * self.num_heads_kv
             )
+        elif use_adaptive_segments and current_platform.is_rocm():
+            from vllm.platforms.rocm import get_cdna_version
+
+            # 64 segments stay faster until the 16-segment grid has about two
+            # programs per CU (measured on MI325X, 304 CUs).
+            if get_cdna_version() == 3:
+                self.max_seqs_64_segments = (
+                    2 * current_platform.num_compute_units() - 1
+                ) // (NUM_PAR_SOFTMAX_SEGMENTS * self.num_heads_kv)
         headdim_padded = next_power_of_2(self.headdim)
         max_query_len_3d = 1
         speculative_config = vllm_config.speculative_config

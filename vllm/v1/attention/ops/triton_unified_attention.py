@@ -8,7 +8,8 @@
 #  - Thomas Parnell <tpa@zurich.ibm.com>
 
 import math
-from typing import Any
+import os
+from typing import Any, NamedTuple
 
 import torch
 
@@ -1180,6 +1181,22 @@ def unified_attention(
             BLOCK_M, rdna_prefill_tile, launch_num_warps, launch_num_stages = config
             BLOCK_Q = BLOCK_M // num_queries_per_kv
 
+    # C2O v0.0.3-prefill: env-tunable 2D prefill path (unset = stock behavior).
+    # Prefill calls only (max_seqlen_q > 1); the decode path is untouched.
+    _c2o_pf_blockm = os.environ.get("C2O_PREFILL_BLOCKM")
+    if (
+        max_seqlen_q > 1
+        and not tuned_large_head
+        and not is_batch_invariant
+        and _c2o_pf_blockm
+    ):
+        BLOCK_M = int(_c2o_pf_blockm)
+        if BLOCK_M < num_queries_per_kv or BLOCK_M & (BLOCK_M - 1):
+            raise ValueError(
+                "C2O_PREFILL_BLOCKM must be a power of two >= query heads per KV head"
+            )
+        BLOCK_Q = BLOCK_M // num_queries_per_kv
+
     # Ideally we would launch with kernel with:
     # \sum_i[ceil(query_len[i] / BLOCK_Q)] blocks.
     # However, it is slow to realize the query_lens on cpu.
@@ -1213,6 +1230,41 @@ def unified_attention(
         TILE_SIZE_PREFILL = tuned_prefill_tile
     elif rdna_prefill_tile is not None:
         TILE_SIZE_PREFILL = rdna_prefill_tile
+
+    # C2O v0.0.3-prefill (cont.): tile/warp/stage overrides for the 2D path.
+    _c2o_pf_tile = os.environ.get("C2O_PREFILL_TILE")
+    _c2o_pf_warps = os.environ.get("C2O_PREFILL_WARPS")
+    _c2o_pf_stages = os.environ.get("C2O_PREFILL_STAGES")
+    if (
+        max_seqlen_q > 1
+        and not tuned_large_head
+        and not is_batch_invariant
+        and (_c2o_pf_tile or _c2o_pf_warps or _c2o_pf_stages)
+    ):
+        if _c2o_pf_tile:
+            TILE_SIZE_PREFILL = int(_c2o_pf_tile)
+        if _c2o_pf_warps:
+            launch_num_warps = int(_c2o_pf_warps)
+        if _c2o_pf_stages:
+            launch_num_stages = int(_c2o_pf_stages)
+
+    # C2O v0.0.1a: env-tunable decode path (unset = stock behavior).
+    # Applies to pure-decode calls only (max_seqlen_q <= 1); prefill
+    # (max_seqlen_q > 1) always keeps stock tile/warp/stage parameters.
+    _c2o_tile = os.environ.get("C2O_ATTN_TILE")
+    _c2o_warps = os.environ.get("C2O_ATTN_WARPS")
+    _c2o_stages = os.environ.get("C2O_ATTN_STAGES")
+    if (
+        max_seqlen_q <= 1
+        and not is_batch_invariant
+        and (_c2o_tile or _c2o_warps or _c2o_stages)
+    ):
+        if _c2o_tile:
+            TILE_SIZE_DECODE = int(_c2o_tile)
+        if _c2o_warps:
+            launch_num_warps = int(_c2o_warps)
+        if _c2o_stages:
+            launch_num_stages = int(_c2o_stages)
 
     # USE_TD requires BLOCK_SIZE % TILE_SIZE == 0 (enforced by a
     # ``tl.static_assert`` in the kernel).  The default prefill tile

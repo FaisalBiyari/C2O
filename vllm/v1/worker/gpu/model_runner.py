@@ -117,6 +117,7 @@ from vllm.v1.worker.gpu.attn_utils import (
 )
 from vllm.v1.worker.gpu.block_table import BlockTables
 from vllm.v1.worker.gpu.buffer_utils import set_default_max_concurrency
+from vllm.v1.worker.gpu.c2o_lctx import c2o_eager_threshold, c2o_force_eager
 from vllm.v1.worker.gpu.cp_utils import prepare_dcp_local_seq_lens
 from vllm.v1.worker.gpu.cudagraph_utils import (
     BatchExecutionDescriptor,
@@ -1930,6 +1931,17 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             # cross-attention cache with dynamic encoder outputs.
             skip_compiled = True
 
+        # Reuse the runner's DP-coordinated eager dispatch with host metadata.
+        force_eager = (
+            batch_req_state is not None
+            and (threshold := c2o_eager_threshold()) > 0
+            and c2o_force_eager(
+                threshold,
+                self.req_states.num_computed_tokens_np,
+                batch_req_state.idx_mapping_np,
+                batch_req_state.num_scheduled_tokens,
+            )
+        )
         batch_desc, dp_sync_state = dispatch_cg_and_sync_dp(
             self.cudagraph_manager,
             num_reqs,
@@ -1938,7 +1950,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             self.dp_size,
             self.dp_rank,
             max_query_len=max_query_len,
-            need_eager=is_profile or skip_compiled,
+            need_eager=is_profile or skip_compiled or force_eager,
             num_active_loras=num_active_loras,
             parallel_config=self.parallel_config,
             allow_ubatching=(

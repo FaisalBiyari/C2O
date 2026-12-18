@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, ClassVar, cast
 
 import torch
@@ -46,6 +47,7 @@ from vllm.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from vllm.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheLayerConfig,
+    SparseCacheRole,
     get_kv_quant_mode,
 )
 from vllm.v1.worker.workspace import (
@@ -59,6 +61,13 @@ if TYPE_CHECKING:
 from ..common.qsa import Qwen4ExpQSAMetadata, Qwen4ExpQSAMetadataBuilder
 from ..common.qsa_indexer import QSAIndexerMetadata, qsa_kv_cache_dtype
 from . import model
+from .qsa_hisparse import (
+    Qwen4ExpROCmQSAHiSparseMetadata,
+    Qwen4ExpROCmQSAHiSparseMetadataBuilder,
+    build_index_group,
+    prefill_workspace_bytes,
+    run_hisparse_attention,
+)
 from .qsa_indexer import QSAIndexer
 
 
@@ -213,6 +222,12 @@ class Qwen4ExpQSABackend(AttentionBackend):
     @classmethod
     def supports_kv_connector(cls) -> bool:
         return False
+
+
+class Qwen4ExpROCmQSAHiSparseBackend(Qwen4ExpQSABackend):
+    @staticmethod
+    def get_builder_cls() -> type[Qwen4ExpROCmQSAHiSparseMetadataBuilder]:
+        return Qwen4ExpROCmQSAHiSparseMetadataBuilder
 
 
 class Qwen4ExpQSAImpl(AttentionImplBase[Qwen4ExpQSAMetadata]):
@@ -625,7 +640,48 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
         self.kv_cache = torch.tensor([])
         set_default_quant_scales(self, register_buffer=True)
 
-        self.attn_backend = Qwen4ExpQSABackend
+        hisparse = vllm_config.attention_config.hisparse_config is not None
+        if hisparse:
+            from vllm.platforms.rocm import on_gfx90a
+
+            if not on_gfx90a():
+                raise NotImplementedError("AMD QSA HiSparse currently targets gfx90a")
+            if model_config.dtype != torch.bfloat16 or (
+                self.kv_cache_torch_dtype != torch.bfloat16
+            ):
+                raise ValueError("AMD QSA HiSparse requires BF16 model and KV cache")
+            if not model_config.enforce_eager:
+                raise ValueError("AMD QSA HiSparse requires --enforce-eager")
+            if vllm_config.speculative_config is not None:
+                raise ValueError("AMD QSA HiSparse currently requires MTP disabled")
+            if model_config.max_model_len > 524288:
+                raise ValueError("AMD QSA HiSparse currently supports at most 512K")
+            if model_config.max_model_len > 262144:
+                from .hisparse_profile import configure_512k_rope
+
+                # Validate without mutating the resolved model config.
+                checked_config = SimpleNamespace(
+                    rope_parameters=config.rope_parameters,
+                    max_position_embeddings=config.max_position_embeddings,
+                )
+                configure_512k_rope(checked_config)
+                if (
+                    checked_config.rope_parameters != config.rope_parameters
+                    or checked_config.max_position_embeddings
+                    != config.max_position_embeddings
+                    or self.rotary_emb.rotary_dim != 64
+                    or self.rotary_emb.cos_sin_cache.shape != (524288, 64)
+                ):
+                    raise ValueError(
+                        "AMD QSA HiSparse requires resolved target 512K YaRN/MRoPE"
+                    )
+            if vllm_config.attention_config.resolve_indexer_kv_dtype(
+                default="bf16"
+            ) != "bf16":
+                raise ValueError("AMD QSA HiSparse requires a BF16 indexer cache")
+        self.attn_backend = (
+            Qwen4ExpROCmQSAHiSparseBackend if hisparse else Qwen4ExpQSABackend
+        )
         self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
             self.num_heads,
             self.head_dim,
@@ -641,10 +697,17 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             quant_config=quant_config,
             prefix=f"{prefix}.indexer",
         )
+        if hisparse and (
+            self.indexer.token_topk,
+            self.indexer.compress_ratio,
+            self.indexer.output_width,
+        ) != (2048, 4, 2051):
+            raise ValueError("AMD QSA HiSparse requires the 2048/4 QSA geometry")
         # The fused prepare writes bf16 or platform-fp8 K/V; an Octave cache
         # is packed by do_kv_cache_update instead.
         self.use_fused_qsa_prepare = (
-            self.attn_output_gate
+            not hisparse
+            and self.attn_output_gate
             and self.indexer.use_fused_pre_indexer
             and self.head_dim & (self.head_dim - 1) == 0
             and self.kv_cache_dtype not in _OCTAVE_CACHE_DTYPES
@@ -659,6 +722,19 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             ),
             persistent=False,
         )
+
+        self.index_group = (
+            build_index_group(
+                vllm_config,
+                self.indexer.output_width,
+                self.num_kv_heads * 2 * self.head_dim,
+                self.kv_cache_dtype,
+                self.topk_indices_buffer.device,
+            )
+            if hisparse
+            else None
+        )
+        self.hisparse_cache = self.index_group.cache(0) if self.index_group else None
 
         static_context = vllm_config.compilation_config.static_forward_context
         if self.layer_name in static_context:
@@ -680,6 +756,9 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             head_size_v=self.head_dim,
             dtype=self.kv_cache_torch_dtype,
             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
+            cache_role=SparseCacheRole.SPARSE if self.index_group else None,
+            topk_buffer_width=self.indexer.output_width if self.index_group else None,
+            is_index_group_leader=self.index_group is not None,
         )
         return FullAttentionManager.layer_config(spec)
 
@@ -700,6 +779,14 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
         if isinstance(metadata, list):
             metadata = metadata[0]
         if not isinstance(metadata, dict):
+            if self.index_group is not None:
+                # The memory profiler skips attention; charge the bounded
+                # prefill workspace before sizing the persistent device pool.
+                _ = torch.empty(
+                    prefill_workspace_bytes(self.num_kv_heads * 2 * self.head_dim),
+                    dtype=torch.uint8,
+                    device=output.device,
+                )
             output.zero_()
             if gate is not None:
                 gate.zero_()
@@ -728,6 +815,31 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
         ):
             raise RuntimeError("QSA indexer returned an invalid selection shape")
         impl = self.impl
+        if self.index_group is not None:
+            assert isinstance(main_metadata, Qwen4ExpROCmQSAHiSparseMetadata)
+            assert key is not None and value is not None and query is not None
+            cache = self.index_group.cache(0)
+            self.index_group.prepare_for_batch(0, main_metadata)
+            rows, slots, num_rows = cache.write_target(
+                num_tokens, main_metadata.slot_mapping.shape[0]
+            )
+            kv_view = rows.unflatten(
+                -1, (self.num_kv_heads, 2 * self.head_dim)
+            ).transpose(1, 2)
+            impl.do_kv_cache_update(
+                self, key[:num_rows], value[:num_rows], kv_view, slots
+            )
+            cache.finish_kv_update()
+            output.zero_()
+            run_hisparse_attention(
+                self.index_group,
+                query,
+                selected,
+                main_metadata,
+                output,
+                self.num_kv_heads,
+            )
+            return
         if main_outputs is None:
             assert key is not None and value is not None
             # Shadow rows use the same logical positions as the selected KV
