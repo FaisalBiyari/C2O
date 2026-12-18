@@ -188,7 +188,8 @@ def main() -> None:
         "--scheduler-reserve-full-isl",
         "--disable-custom-all-reduce",
         "--gpu-memory-utilization", "0.85",
-        "--enforce-eager",
+        *([] if os.environ.get("HISPARSE_SERVE_EAGER", "1") == "0"
+           else ["--enforce-eager"]),
         "--language-model-only",
         "--no-enable-prefix-caching",
         "--numa-bind",
