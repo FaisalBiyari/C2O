@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -230,6 +231,49 @@ def pin_tensor(tensor: torch.Tensor) -> None:
     get_hisparse_backend().pin_tensor(tensor)
 
 
+def allocate_numa_bound_host_pool(size: int, plan_path: str) -> tuple[torch.Tensor, torch.Tensor]:
+    """H4: NUMA-bound, verified, transactional host KV pool (C2O_H4_PLAN set).
+
+    The plan is created ONCE by the launcher preflight from a single live
+    memory snapshot before workers start. Each worker consumes its rank's
+    immutable segment schedule: mmap + madvise(NO_HUGEPAGE) + per-run
+    mbind(MPOL_BIND|MPOL_F_STATIC_NODES) + first-touch + byte-exact
+    /proc/self/numa_maps verification; any failure unmaps everything before
+    raising. GPU registration (pin_tensor) runs on the verified tensor; if
+    registration fails, the adopted storage is released so the mmap closes.
+    """
+    from pathlib import Path
+
+    from vllm.v1.hisparse.numa_allocator import allocate_bound_pool
+    from vllm.v1.hisparse.numa_plan import SEGMENT_BYTES, load_rank_plan
+
+    rank = get_tensor_model_parallel_rank()
+    homes_raw = os.environ.get("C2O_H4_HOMES", "")
+    expected_homes = [int(x) for x in homes_raw.split(",") if x != ""]
+    if len(expected_homes) != 8:
+        raise ValueError(
+            f"C2O_H4_HOMES must list eight rank home nodes, got: {homes_raw!r}")
+    segments, plan_sha = load_rank_plan(
+        Path(plan_path), rank, expected_pool_bytes=size,
+        expected_homes=expected_homes,
+        expected_segment_bytes=SEGMENT_BYTES, allow_dry_run=False)
+    pool = allocate_bound_pool(segments, segment_bytes=SEGMENT_BYTES)
+    tensor = pool.as_torch_tensor((pool.size,), torch.int8)
+    try:
+        pin_tensor(tensor)
+    except BaseException:
+        # Rollback: the storage's NumPy deleter owns the mmap; dropping the
+        # last reference releases the binding (kernel frees touched pages).
+        del tensor
+        raise
+    logger.info(
+        "H4 NUMA-bound host pool: rank=%d need=%.4f GiB plan_pool=%.4f GiB "
+        "segments=%d nodes=%s plan_sha256=%s",
+        rank, size / 2**30, pool.size / 2**30, len(segments),
+        sorted(set(segments)), plan_sha)
+    return tensor[:size], tensor
+
+
 class HiSparseHostPool:
     """Keep the single host backing and its exact registration range."""
 
@@ -268,7 +312,12 @@ class HiSparseHostPool:
             self.backing = self.registered[:size]
         else:
             check_hisparse_host_memory(size)
-            self.backing, self.registered = allocate_pinned_host_pool(size)
+            plan_path = os.environ.get("C2O_H4_PLAN")
+            if plan_path:
+                self.backing, self.registered = allocate_numa_bound_host_pool(
+                    size, plan_path)
+            else:
+                self.backing, self.registered = allocate_pinned_host_pool(size)
             self.pinned = [self.registered]
         return self.backing
 
