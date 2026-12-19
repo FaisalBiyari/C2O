@@ -100,16 +100,53 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     # Private pools: do not count one host copy shared across ranks. Include
     # PLE and a per-worker planning reserve in the node gate.
     per_rank = plan["minimum_available_gib"] / TP * GIB
+    h4_error = None
     for node, ranks in Counter(nodes).items():
         free = read_memory_field(
             Path(f"/sys/devices/system/node/node{node}/meminfo"), "MemFree"
         )
         if free < per_rank * ranks:
-            raise ValueError(
+            h4_error = (
                 f"NUMA node {node}: {free / GIB:.2f} GiB free; "
                 f"need {per_rank * ranks / GIB:.2f} GiB for {ranks} workers. "
                 "Do not launch until the placement plan fits."
             )
+            break
+    if h4_error is None:
+        return  # single-node placement fits (small profiles) — legacy path
+    if os.environ.get("C2O_H4_ENABLE") != "1":
+        raise ValueError(h4_error + " (set C2O_H4_ENABLE=1 for paired-NUMA H4 placement)")
+    # H4 paired-NUMA: the strict planner is the capacity authority for
+    # large profiles. One immutable global plan, written once before any
+    # worker starts; workers consume it via C2O_H4_PLAN/C2O_H4_HOMES.
+    import math
+    import time
+
+    from vllm.v1.hisparse.numa_plan import SEGMENT_BYTES, live_nodes, plan as h4_plan
+
+    live, dist = live_nodes()
+    seg_gib = SEGMENT_BYTES / GIB
+    per_rank_gib = plan["physical_main_pool_gib"] / TP
+    pool_bytes = int(math.ceil(per_rank_gib / seg_gib) * seg_gib) * GIB
+    h4 = h4_plan(
+        live, dist, list(nodes),
+        pool_bytes_per_rank=pool_bytes,
+        ple_bytes_total=int(plan["ple_planning_gib"] * GIB + 0.999),
+        global_reserve_bytes=int(plan["reserve_gib"] * GIB + 0.999),
+        production=True,
+    )
+    plan_dir = Path(os.environ.get("C2O_H4_PLAN_DIR", "/tmp"))
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    out = plan_dir / f"h4-plan-{ts}.json"
+    out.write_text(json.dumps(h4, indent=2) + "\n")
+    os.environ["C2O_H4_PLAN"] = str(out)
+    os.environ["C2O_H4_HOMES"] = ",".join(str(n) for n in nodes)
+    print(
+        f"H4 PAIRED-NUMA plan: {out} per_rank_pool={pool_bytes / GIB:.1f} GiB "
+        f"mode={h4['mode']} — workers will consume it via C2O_H4_PLAN",
+        flush=True,
+    )
     soft, _ = resource.getrlimit(resource.RLIMIT_MEMLOCK)
     if soft != resource.RLIM_INFINITY and soft < per_rank:
         raise ValueError("Raise the worker memlock limit before launching")
