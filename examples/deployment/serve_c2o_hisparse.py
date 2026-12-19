@@ -238,7 +238,7 @@ def main() -> None:
                "--compilation-config.cudagraph_mode=FULL_DECODE_ONLY").split()),
         "--language-model-only",
         "--no-enable-prefix-caching",
-        "--numa-bind",
+        *([] if os.environ.get("HISPARSE_NUMA_BIND") == "0" else ["--numa-bind"]),
         "--kv-transfer-config", json.dumps(connector),
         "--engram-config", '{"cpu_offload":true,"embedding_across_dp":false,'
         '"dp_shared_memory":false}',
@@ -248,7 +248,8 @@ def main() -> None:
         # --profiler-config.torch_profiler_dir=/abs/path".
         *os.environ.get("HISPARSE_SERVE_EXTRA_ARGS", "").split(),
     ])
-    serve_args.numa_bind_nodes = nodes
+    if os.environ.get("HISPARSE_NUMA_BIND") != "0":
+        serve_args.numa_bind_nodes = nodes
     if args.context > 262144:
         serve_args.hf_overrides = apply_512k_override
     command = ServeSubcommand()
