@@ -24,6 +24,7 @@ from vllm.model_executor.layers.layernorm import GemmaRMSNorm
 from vllm.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
 from vllm.model_executor.layers.quantization import QuantizationConfig
 from vllm.model_executor.layers.rotary_embedding import get_rope
+from vllm.model_executor.layers.rotary_embedding.mrope import MRotaryEmbedding
 from vllm.model_executor.models.qwen3_next import Qwen3NextAttention
 from vllm.model_executor.models.qwen3_vl import mrope_positions_factor
 from vllm.platforms import current_platform
@@ -616,11 +617,33 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
 
         mm_config = model_config.multimodal_config
         text_only = mm_config is None or mm_config.language_model_only
+        # Fused gated QKV-split + QK-RMSNorm + (partial) RoPE + gate copy
+        # (fused_qk_rmsnorm_rope_gate, pure Triton, has an interleaved-MRoPE
+        # branch). Conditions mirror the base Qwen3NextAttention
+        # (supports_fused_qk_norm_rope_gate); the platform relaxes to
+        # is_cuda_alike() per approved upstream PR #51406. QFN satisfies all
+        # of them: rope is MRotaryEmbedding, is_neox_style, bf16,
+        # mrope_interleaved [11,11,10] with sum == rotary_dim//2 (64//2).
+        # Numerics vs the eager path: bf16 rope ULP ~0.062 max (regime
+        # change; T-gate + determinism + frozen reference apply).
+        mrope_section = getattr(self.rotary_emb, "mrope_section", None)
+        supports_mrope = (
+            type(self.rotary_emb) is MRotaryEmbedding
+            and mrope_section is not None
+            and len(mrope_section) == 3
+            and sum(mrope_section) == self.rotary_emb.rotary_dim // 2
+            and getattr(self.rotary_emb, "mrope_interleaved", False)
+        )
+        supports_dtype = getattr(self.rotary_emb, "dtype", None) in (
+            torch.float16,
+            torch.bfloat16,
+        )
         self.use_fused_qk_norm_rope_gate = (
             self.attn_output_gate
             and getattr(self.rotary_emb, "is_neox_style", False)
-            and current_platform.is_cuda()
-            and text_only
+            and supports_dtype
+            and (text_only or supports_mrope)
+            and current_platform.is_cuda_alike()
         )
 
         self.layer_name = f"{prefix}.attn"
