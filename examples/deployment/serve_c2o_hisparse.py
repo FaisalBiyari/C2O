@@ -172,6 +172,15 @@ def main() -> None:
     os.environ["VLLM_USE_RUST_FRONTEND"] = "0"
     os.environ["VLLM_WORKER_MULTIPROC_METHOD"] = "spawn"
 
+    # Env knobs for the base serve args (defaults = the validated regime).
+    # HISPARSE_SERVE_EXTRA_ARGS must NOT repeat these keys: vLLM's
+    # FlexibleArgumentParser rejects duplicate keys (verified 2026-12-20:
+    # "Found duplicate keys --gpu-memory-utilization, --max-num-batched-tokens,
+    # --host" -> engine init failure). Override via env, not extra args.
+    gmu = float(os.environ.get("HISPARSE_SERVE_GMU", "0.85"))
+    mbt = int(os.environ.get("HISPARSE_SERVE_MBT", "16384"))
+    host = os.environ.get("HISPARSE_SERVE_HOST", "127.0.0.1")
+
     import torch
 
     from vllm.platforms import current_platform
@@ -184,8 +193,9 @@ def main() -> None:
         if props.gcnArchName.split(":")[0] != "gfx90a":
             raise ValueError(f"Visible device {i} is not gfx90a")
         free, total = torch.cuda.mem_get_info(i)
-        if free < total * 0.85 or total - total * 0.85 < 4 * GIB:
-            raise ValueError(f"GPU {i} fails the HBM preflight reserve")
+        if free < total * gmu or total - total * gmu < 4 * GIB:
+            raise ValueError(
+                f"GPU {i} fails the HBM preflight reserve (gmu={gmu})")
     get_hisparse_backend().check_available()
     nodes = current_platform.get_all_device_numa_nodes()
     if nodes is None:
@@ -210,7 +220,7 @@ def main() -> None:
     serve_parser = make_arg_parser(FlexibleArgumentParser())
     serve_args = serve_parser.parse_args([
         str(args.model),
-        "--host", "127.0.0.1",
+        "--host", host,
         "--port", str(args.port),
         "--dtype", "bfloat16",
         "--kv-cache-dtype", "bfloat16",
@@ -218,13 +228,13 @@ def main() -> None:
         "--distributed-executor-backend", "mp",
         "--max-model-len", str(args.context),
         "--max-num-seqs", str(args.concurrency),
-        "--max-num-batched-tokens", "16384",
+        "--max-num-batched-tokens", str(mbt),
         "--long-prefill-token-threshold", "400",
         "--no-async-scheduling",
         "--enable-chunked-prefill",
         "--scheduler-reserve-full-isl",
         "--disable-custom-all-reduce",
-        "--gpu-memory-utilization", "0.85",
+        "--gpu-memory-utilization", str(gmu),
         # H8 verified default (2026-12-18): full decode graphs of the EAGER
         # model (mode=0: no inductor fusion -> token-identical to the eager
         # baseline; FULL_DECODE_ONLY: decode graph, prefill eager).
