@@ -27,8 +27,9 @@ vLLM **v0.35.0** + C2O kernels + **HiSparse** for CDNA2. Verified on 8× MI250X
 uv venv --seed --python 3.14 venv        # --seed: installs pip (bare uv venvs
                                           # have none; python -m ensurepip also works)
 # AMD index: https://stable.repo.amd.com/rocm/whl-next/
-# (requirements pins: torch 2.14.0+rocm10.1.0, amd-quark==0.14,
-#  tilelang==0.1.15, apache-tvm-ffi==0.1.12)
+# (requirements pins: torch 2.14.0+rocm10.1.0, amdsmi==27.2.0,
+#  amd-quark==0.14, tilelang==0.1.15, apache-tvm-ffi==0.1.12 —
+#  amdsmi is REQUIRED for vLLM 0.35 ROCm platform detection)
 venv/bin/python -m pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ \
     "rocm[libraries,devel,device-gfx90a]==10.1.0" \
     "torch[device-gfx90a]==2.14.0+rocm10.1.0" \
