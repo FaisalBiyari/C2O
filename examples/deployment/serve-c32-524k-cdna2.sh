@@ -61,8 +61,11 @@ if [ -n "$(ss -H -ltn "sport = :$C2O_PORT")" ]; then
 fi
 
 VENV=$C2O_BUILD/venv
-PYVER=$(basename "$(dirname "$(readlink -f "$VENV/bin/python")")")
-SDK=$VENV/lib/$PYVER/site-packages
+# PYVER from pyvenv.cfg: bin/python is a symlink (often to a system python), so
+# readlink -f of it resolves OUTSIDE the venv (to /usr/bin) and yields "bin".
+PYVER=$(grep -E "^version_info" "$VENV/pyvenv.cfg" | cut -d= -f2 | tr -d " ")
+: "${PYVER:?venv missing or malformed ($VENV/pyvenv.cfg)}"
+SDK=$VENV/lib/python${PYVER}/site-packages
 SDK_DEV=$SDK/_rocm_sdk_devel
 SDK_CORE=$SDK/_rocm_sdk_core
 LOGF=$C2O_BUILD/serve-c32.log

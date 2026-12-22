@@ -24,15 +24,26 @@ vLLM **v0.35.0** + C2O kernels + **HiSparse** for CDNA2. Verified on 8× MI250X
 
 ```bash
 # 1. env: Python 3.14, ROCm 10.1 userspace SDK, vLLM deps
-uv venv --python 3.14
-# requirements pin: torch 2.14.0+rocm10.1.0, amd-quark==0.14,
-#                   tilelang==0.1.15, apache-tvm-ffi==0.1.12
-pip install -r requirements/rocm.txt   # + ROCm 10.1 SDK (rocm_sdk_devel/_core)
+uv venv --seed --python 3.14 venv        # --seed: installs pip (bare uv venvs
+                                          # have none; python -m ensurepip also works)
+# AMD index: https://stable.repo.amd.com/rocm/whl-next/
+# (requirements pins: torch 2.14.0+rocm10.1.0, amd-quark==0.14,
+#  tilelang==0.1.15, apache-tvm-ffi==0.1.12)
+venv/bin/python -m pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ \
+    "rocm[libraries,devel,device-gfx90a]==10.1.0" \
+    "torch[device-gfx90a]==2.14.0+rocm10.1.0" \
+    "torchvision[device-gfx90a]==0.29.2+rocm10.1.0" \
+    "triton==3.8.0+git669b31ac.rocm10.1.0" "pybind11==3.0.4"
+venv/bin/python -m pip install --index-url https://stable.repo.amd.com/rocm/whl-next/ \
+    -r requirements/rocm.txt
+venv/bin/python -m pip install cmake==3.31.10 ninja==1.13.2 setuptools wheel
+venv/bin/rocm-sdk init                     # expands the _rocm_sdk_devel payload
 
-# 2. build (30-60 min)
-VLLM_TARGET_DEVICE=rocm MAX_JOBS=$(nproc) \
-  CMAKE_HIP_FLAGS="-D_GLIBCXX_ASSERTIONS" \
-  python3 setup.py develop
+# 2. build (30-60 min) — venv bin must be on PATH (setup.py finds cmake there)
+export PATH=$PWD/venv/bin:$PATH
+VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH=gfx90a MAX_JOBS=$(nproc) \
+  CMAKE_ARGS="-DCMAKE_HIP_FLAGS=-D_GLIBCXX_ASSERTIONS" \
+  venv/bin/python setup.py develop
 ```
 
 - `-D_GLIBCXX_ASSERTIONS`: **required on GCC 16 hosts** (libstdc++-16 dev headers
@@ -46,9 +57,11 @@ VLLM_TARGET_DEVICE=rocm MAX_JOBS=$(nproc) \
 fail-closed preflights, **port 8000 by default**.
 
 Required before first boot:
-1. **H4 plan** — generate once per host (planner: `vllm/v1/hisparse/numa_plan.py`,
-   production mode; homes derived from live GPU→NUMA topology; fail-closed on
-   insufficient per-socket RAM). Put it in `C2O_PLAN_DIR`.
+1. **H4 plan dir** — the serve entrypoint generates a fresh production plan on
+   EVERY boot (planner: `vllm/v1/hisparse/numa_plan.py`, homes derived from live
+   GPU→NUMA topology; fail-closed on insufficient per-socket RAM) and writes it
+   into `C2O_PLAN_DIR` — the dir just needs to exist/be creatable. Old plans
+   accumulate there; archive or prune them, never the dir itself.
 2. Env (verified regime — change only with a full re-verification):
 
 ```
