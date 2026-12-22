@@ -165,7 +165,13 @@ PYEOF
         MODEL=/sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next
     fi
     if [ -n "$MODEL" ] && [ -d "$MODEL" ]; then
-        C2O_MODEL="$MODEL" C2O_DRY_RUN=1 bash "$TREE/scripts/serve-qwen3.8-flash-next.sh" --dry-run 2>&1 | tee -a "$LOG" || fail verify-dryrun $?
+        if pgrep -f '[s]erve_c2o_hisparse.py' >/dev/null 2>&1 || ss -H -ltn "sport = :${C2O_PORT:-8000}" 2>/dev/null | grep -q .; then
+            echo "note: a C2O server is active on this host — serve dry-run skipped (the launcher's" | tee -a "$LOG"
+            echo "      exclusivity guard runs before its DRY_RUN exit, so it rejects dry-runs too;" | tee -a "$LOG"
+            echo "      the real serve validates the same generation path)" | tee -a "$LOG"
+        else
+            C2O_MODEL="$MODEL" C2O_DRY_RUN=1 bash "$TREE/scripts/serve-qwen3.8-flash-next.sh" --dry-run 2>&1 | tee -a "$LOG" || fail verify-dryrun $?
+        fi
     else
         echo "note: no Qwen3.8-Flash-Next found on this host — serve dry-run skipped (set C2O_MODEL to serve)" | tee -a "$LOG"
     fi
