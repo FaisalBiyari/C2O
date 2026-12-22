@@ -61,11 +61,14 @@ if [ -n "$(ss -H -ltn "sport = :$C2O_PORT")" ]; then
 fi
 
 VENV=$C2O_BUILD/venv
-# PYVER from pyvenv.cfg: bin/python is a symlink (often to a system python), so
-# readlink -f of it resolves OUTSIDE the venv (to /usr/bin) and yields "bin".
-PYVER=$(grep -E "^version_info" "$VENV/pyvenv.cfg" | cut -d= -f2 | tr -d " ")
-: "${PYVER:?venv missing or malformed ($VENV/pyvenv.cfg)}"
-SDK=$VENV/lib/python${PYVER}/site-packages
+# SDK layout: ask the venv python itself (bulletproof). pyvenv.cfg
+# version_info carries the patch number (3.14.4) but the lib dir does not
+# (lib/python3.14); and bin/python is a symlink that readlink resolves
+# OUTSIDE the venv (to /usr/bin, yielding "bin").
+VENV_SITE=$("$VENV/bin/python" -c "import site; print(site.getsitepackages()[0])")
+: "${VENV_SITE:?venv broken ($VENV/bin/python does not report site-packages)}"
+case "$VENV_SITE" in "$VENV"/*) ;; *) echo "FATAL: site-packages $VENV_SITE not inside $VENV"; exit 1;; esac
+SDK=$VENV_SITE
 SDK_DEV=$SDK/_rocm_sdk_devel
 SDK_CORE=$SDK/_rocm_sdk_core
 LOGF=$C2O_BUILD/serve-c32.log
