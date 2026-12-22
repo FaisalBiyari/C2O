@@ -18,7 +18,7 @@ _TOPK_WORKSPACE_BYTES = 1024 * 1024
 # CDNA version -> (max rows, BLOCK_N, warps) for scoring single-row decode
 # row by row. Up to max rows this beats the tiled kernel; measured with the
 # 168-page decode table on MI300X and MI325X (CDNA3) and MI355X (CDNA4).
-_ROWS_KERNEL_PROFILES = {3: (32, 32, 4), 4: (128, 128, 2)}
+_ROWS_KERNEL_PROFILES = {2: (4, 32, 4), 3: (32, 32, 4), 4: (128, 128, 2)}  # CDNA2 entry: E1a A/B 12-22 (rows<=4 -> row kernel, 32-col tiles, 4 warps; bitwise-identical, 1.05-1.11x)
 
 
 @triton.jit
