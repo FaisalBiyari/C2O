@@ -145,7 +145,7 @@ exec sudo -n -u $C2O_USER env \\
 --enable-auto-tool-choice \\
 --tool-call-parser qwen3_coder \\
 --reasoning-parser qwen3 \\
---default-chat-template-kwargs {"preserve_thinking":true} \\
+--default-chat-template-kwargs {\"preserve_thinking\":true} \\
 --enable-per-request-metrics \\
 --enable-force-include-usage \\
 --enable-prompt-tokens-details \\
@@ -191,6 +191,8 @@ if [ "${C2O_DRY_RUN:-0}" = "1" ]; then
     echo "=== DRY RUN: generated inner server script (not executed) ==="
     cat "$INNER"
     bash -n "$INNER" && echo "=== inner script syntax OK ==="
+    KW=$(grep -m1 -- "--default-chat-template-kwargs" "$INNER" | sed 's/.*--default-chat-template-kwargs //' | sed 's/ *\\$//' | sed 's/\\"/"/g')
+    python3 -m json.tool <<< "$KW" >/dev/null && echo "template-kwargs JSON OK: $KW" || { echo "FATAL: template-kwargs value is not valid JSON: $KW"; exit 1; }
     exit 0
 fi
 
