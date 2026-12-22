@@ -161,9 +161,10 @@ PYEOF
     # server script, checks its syntax + the chat-template kwargs JSON) without
     # touching GPUs. Needs a model; skip gracefully on hosts without one.
     MODEL="${C2O_MODEL:-}"
-    if [ -z "$MODEL" ] && [ -d /sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next ]; then
-        MODEL=/sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next
-    fi
+    for cand in /sync/models/hf/Qwen3.8/Qwen3.8-Flash-Next \
+                /sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next; do
+        if [ -z "$MODEL" ] && [ -d "$cand" ]; then MODEL=$cand; fi
+    done
     if [ -n "$MODEL" ] && [ -d "$MODEL" ]; then
         if pgrep -f '[s]erve_c2o_hisparse.py' >/dev/null 2>&1 || ss -H -ltn "sport = :${C2O_PORT:-8000}" 2>/dev/null | grep -q .; then
             echo "note: a C2O server is active on this host — serve dry-run skipped (the launcher's" | tee -a "$LOG"

@@ -32,8 +32,10 @@ DRY=0
 # 1) Model: explicit C2O_MODEL wins; else the standard lab location.
 if [ -n "${C2O_MODEL:-}" ]; then
     :
+elif [ -d /sync/models/hf/Qwen3.8/Qwen3.8-Flash-Next ]; then
+    C2O_MODEL=/sync/models/hf/Qwen3.8/Qwen3.8-Flash-Next
 elif [ -d /sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next ]; then
-    C2O_MODEL=/sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next
+    C2O_MODEL=/sync/Models/hf/Qwen3.8/Qwen3.8-Flash-Next   # pre-migration layout
 else
     echo "FATAL: C2O_MODEL not set and no Qwen3.8-Flash-Next found at the standard"
     echo "       lab path. Re-run with:"
