@@ -267,3 +267,6 @@ csrc/cpu/cpu_attn_dispatch_generated.h
 plans/
 .build/
 .serve-c32.lock
+
+# c2o_hisparse: the custom engine ships its native residency binary (vLLM ignores *.so)
+!c2o_hisparse/source/libstage6.so
