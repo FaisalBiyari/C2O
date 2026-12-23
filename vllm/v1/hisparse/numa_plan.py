@@ -120,12 +120,22 @@ def plan(nodes: dict[int, Node], distances: dict[int, list[int]], homes: list[in
     for n in sorted(nodes):
         node = nodes[n]
         reserve = reserve_per_node + homes_by_node[n] * ple_per_rank
-        available = node.estimated_reclaimable
+        # Pinned-pool capacity is budgeted against MemFree ONLY. The
+        # host pool is ANON memory allocated under mbind(BIND, node)
+        # policy: satisfying it beyond MemFree forces synchronous
+        # direct-reclaim of that node's page cache, which races
+        # the other workers' concurrent allocations and degrades
+        # into a NUMA-policy OOM-kill (observed 12-23: an MTP:2 plan
+        # budgeted ~249 GiB of estimated-reclaimable against 147-173
+        # GiB actually free on four nodes; a worker was SIGKILLed
+        # mid-allocation). Clean file cache is recorded in the plan
+        # for observability, never budgeted.
+        available = node.free
         raw_budget = max(0, available - reserve)
         cap = raw_budget // segment_bytes
         capacities[n] = cap
         node_info[n] = {'mem_total_bytes': node.total, 'mem_free_bytes': node.free,
-                        'estimated_reclaimable_bytes': available,
+                        'estimated_reclaimable_bytes': node.estimated_reclaimable,
                         'ple_reserve_bytes': homes_by_node[n] * ple_per_rank,
                         'other_reserve_bytes': reserve_per_node,
                         'kv_capacity_segments': cap}
@@ -136,7 +146,10 @@ def plan(nodes: dict[int, Node], distances: dict[int, list[int]], homes: list[in
         ranks = [r for r, h in enumerate(homes) if h in group]
         demand = segment_count * len(ranks)
         if sum(capacities[n] for n in group) < demand:
-            raise ValueError(f'FAIL_CLOSED socket={group} capacity_segments={sum(capacities[n] for n in group)} demand_segments={demand} deficits_by_node={node_info}')
+            raise ValueError(f'FAIL_CLOSED socket={group} capacity_segments={sum(capacities[n] for n in group)} demand_segments={demand} deficits_by_node={node_info}'
+                             ' The pinned pool is budgeted against per-node MemFree. Release page cache '
+                             '(sync; echo 3 > /proc/sys/vm/drop_caches) or free node-local memory, then '
+                             're-run the preflight so a fresh plan is generated.')
         # One immutable global assignment: spread each round across ranks.
         # The highest remaining budget wins; local rank home breaks equal ties.
         # All rank processes must load THIS plan, never recalculate it.
