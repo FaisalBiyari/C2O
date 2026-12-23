@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import os
+
 from typing import Any
 
 import torch
@@ -40,6 +42,16 @@ class TargetDependentARSpeculator(AutoRegressiveSpeculator):
         self.inputs_embeds: torch.Tensor | None = None
 
     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
+        # C2O_SPEC_EAGER=1: run the draft (prefill + multi-step decode)
+        # eagerly. The speculator's own graph passes (32 FULL prefill
+        # graphs + draft decode graphs) allocate host input buffers and
+        # graph pools that exceed the per-node margin left by the 13-layer
+        # MTP host pool on the small home node (observed 12-23: NUMA-policy
+        # OOM, nodemask=7, during speculator capture). The target model's
+        # decode graphs are unaffected; eager draft is the qualified MTP:2
+        # regime (c2o_hisparse ran MTP:2 fully eager, 2.6-2.9 acceptance).
+        if os.environ.get("C2O_SPEC_EAGER") == "1":
+            cudagraph_mode = CUDAGraphMode.NONE
         self.prefill_cudagraph_manager = SpeculatorCudaGraphManager(
             self.vllm_config,
             self.device,

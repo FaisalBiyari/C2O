@@ -106,6 +106,9 @@ case "$MTP_K" in
         export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config $CG_JSON"
         export C2O_EXTRA_ARGS="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_K} --attention-config {\"hisparse_config\":{\"device_buffer_size\":6176}}"
         export C2O_QSA_ALLOW_MTP=1
+        # Eager draft: the speculator's own graph capture does not fit
+        # the 13-layer MTP pool's per-node margin (node 7, 231 GiB).
+        export C2O_SPEC_EAGER=1
         ;; 
     *)
         echo "FATAL: C2O_MTP=$MTP_K unsupported on gfx90a (K in {1,2} only; residency kernel 64 KB LDS cap)" >&2
