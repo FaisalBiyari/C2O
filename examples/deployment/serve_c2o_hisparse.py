@@ -48,6 +48,36 @@ def available_ram() -> int:
     return max(0, available)
 
 
+def prewarm_model_cache(model: Path, workers: int = 16) -> None:
+    """Fill the page cache for every file under `model` (H4 planning).
+
+    The H4 pinned host pool is allocated AFTER weight loading. If the
+    model pages are not cached when the plan snapshot is taken, cold
+    weight loading adds ~model_size/8 of file cache per NUMA node
+    between plan and allocation, consuming the MemFree the free-basis
+    planner budgeted (observed 12-23: NUMA-policy OOM, nodemask=7, on
+    the 13-layer MTP draft pool). Pre-warming makes the plan snapshot
+    match the allocation-time state; warm re-runs take seconds.
+    """
+    import concurrent.futures
+    import time
+
+    files = [p for p in model.rglob("*") if p.is_file()]
+    total = sum(p.stat().st_size for p in files)
+    print(f"MODEL_CACHE_PREWARM files={len(files)} bytes={total / GIB:.1f} GiB", flush=True)
+    t0 = time.monotonic()
+
+    def _read(path: Path) -> int:
+        with open(path, "rb") as fh:
+            while fh.read(1 << 24):
+                pass
+        return path.stat().st_size
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        read = sum(ex.map(_read, files))
+    print(f"MODEL_CACHE_PREWARM_DONE read={read / GIB:.1f} GiB in {time.monotonic() - t0:.0f}s",
+          flush=True)
+
 def memory_plan(config: dict, context: int, concurrency: int,
              mtp_layers: int = 0) -> dict:
     if config.get("architectures") != ["Qwen4ExpForConditionalGeneration"]:
@@ -177,6 +207,8 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     config = json.loads((args.model / "config.json").read_text())
+    if args.launch and os.environ.get("C2O_MODEL_PREWARM", "1") != "0":
+        prewarm_model_cache(args.model)
     # MTP draft layer in the pool plan: C2O_QSA_ALLOW_MTP is baked
     # into the inner env by the launcher only when the serve script
     # enables a valid C2O_MTP (1..2), i.e. exactly when the
