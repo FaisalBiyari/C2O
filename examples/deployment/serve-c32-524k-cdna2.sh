@@ -13,6 +13,11 @@
 #   C2O_PIN          commit SHA to pin (fail-closed if HEAD differs or tree dirty)
 #   C2O_LOCK         lock file (default: $C2O_SRC/.serve-c32.lock)
 #   C2O_DRY_RUN=1    write the generated server script to stdout, do not exec
+#   C2O_EXTRA_ARGS   extra vLLM serve args appended after the fixed EXTRA block;
+#   (HISPARSE_SERVE_* env values are baked into the generated inner script at
+#                     generation time; export them before invoking the launcher)
+#                     must not duplicate base keys (vLLM FlexibleArgumentParser
+#                     rejects duplicates; see serve_c2o_hisparse.py)
 #
 # STOP: PID=$(ss -H -ltnp "sport = :$C2O_PORT" | grep -oE "pid=[0-9]+" | head -1 | cut -d= -f2)
 #       kill -TERM -$(ps -o pgid= -p $PID); verify port free + /dev/kfd holders = 0
@@ -28,6 +33,7 @@ C2O_CTX=${C2O_CTX:-524288}
 C2O_CONC=${C2O_CONC:-32}
 C2O_USER=${C2O_USER:-$(id -un)}
 C2O_LOCK=${C2O_LOCK:-$C2O_SRC/.serve-c32.lock}
+C2O_EXTRA_ARGS=${C2O_EXTRA_ARGS:-}
 
 cd "$C2O_SRC"
 
@@ -133,10 +139,11 @@ exec sudo -n -u $C2O_USER env \\
   VLLM_USE_RUST_FRONTEND=0 \\
   VLLM_WORKER_MULTIPROC_METHOD=spawn \\
   HISPARSE_SERVE_EAGER=0 \\
+  C2O_QSA_ALLOW_MTP=${C2O_QSA_ALLOW_MTP:-0} \\
   HISPARSE_SERVE_GMU=0.92 \\
   HISPARSE_SERVE_MBT=16384 \\
   HISPARSE_SERVE_HOST=0.0.0.0 \\
-  HISPARSE_SERVE_COMPILE_ARGS="--compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY" \\
+  HISPARSE_SERVE_COMPILE_ARGS="${HISPARSE_SERVE_COMPILE_ARGS:---compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY}" \\
   HISPARSE_SERVE_EXTRA_ARGS="
 --served-model-name Qwen3.8-Flash-Next \\
 --enable-prefix-caching \\
@@ -152,7 +159,7 @@ exec sudo -n -u $C2O_USER env \\
 --enable-per-request-metrics \\
 --enable-force-include-usage \\
 --enable-prompt-tokens-details \\
---stream-interval 1" \\
+--stream-interval 1 ${C2O_EXTRA_ARGS//\"/\\\"}" \\
   "$VENV/bin/python" \\
   -c '
 import runpy

@@ -7,6 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, ClassVar, cast
 
+import os
 import torch
 from torch import nn
 from transformers import Qwen4ExpTextConfig
@@ -683,7 +684,23 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             # Capture correctness + T-gate accuracy verification gate any
             # further use; see HANDOFF-2026-12-18.md.
             if vllm_config.speculative_config is not None:
-                raise ValueError("AMD QSA HiSparse currently requires MTP disabled")
+                # MTP support (C2O_MTP): the fail-closed default stays;
+                # C2O_QSA_ALLOW_MTP=1 (set by the in-tree serve script when
+                # C2O_MTP is valid) lifts it. Rationale: (a) the Qwen4ExpMTP
+                # module is QSA-aware by design (mtp.py: selects QSA indices
+                # at MTP step 0, reuses them on later steps; its single draft
+                # layer is layer_type=qwen_sparse_attention); (b) the host
+                # pool is plan-sized and the hisparse layout is built from the
+                # KV-cache specs, so the draft layer either gets its own
+                # strided slot or the layout fails closed ("increase host_pool_gib
+                # to at least X"); (c) the K limit on gfx90a (1..2) is
+                # enforced by the serve script (residency kernel 64 KB LDS
+                # cap).
+                if os.environ.get("C2O_QSA_ALLOW_MTP") != "1":
+                    raise ValueError(
+                        "AMD QSA HiSparse currently requires MTP disabled"
+                        " (in-tree serve: C2O_MTP=1|2 sets this automatically)"
+                    )
             if model_config.max_model_len > 524288:
                 raise ValueError("AMD QSA HiSparse currently supports at most 512K")
             if model_config.max_model_len > 262144:

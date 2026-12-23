@@ -48,7 +48,8 @@ def available_ram() -> int:
     return max(0, available)
 
 
-def memory_plan(config: dict, context: int, concurrency: int) -> dict:
+def memory_plan(config: dict, context: int, concurrency: int,
+             mtp_layers: int = 0) -> dict:
     if config.get("architectures") != ["Qwen4ExpForConditionalGeneration"]:
         raise ValueError("Expected the local Flash Next target checkpoint")
     text = config["text_config"]
@@ -68,7 +69,11 @@ def memory_plan(config: dict, context: int, concurrency: int) -> dict:
     if rank_heads != 1:
         raise ValueError("Expected exactly one KV head per TP rank")
     row_bytes = 2 * 2 * 256 * rank_heads
-    payload = context * concurrency * 12 * TP * row_bytes
+    # MTP draft: Qwen4ExpMTP adds one QSA layer (layer_type =
+    # qwen_sparse_attention) with its own host KV group -> plan one
+    # more layer of pool when speculative MTP is active.
+    qsa_layers = 12 + mtp_layers
+    payload = context * concurrency * qsa_layers * TP * row_bytes
     # One historical 1.5625% pool margin, including spare/COW pages.
     physical = math.ceil(payload * 65 / 64 / GIB)
     # Upstream sizes GQA by unique heads, not physically replicated heads.
@@ -165,7 +170,13 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     config = json.loads((args.model / "config.json").read_text())
-    plan = memory_plan(config, args.context, args.concurrency)
+    # MTP draft layer in the pool plan: C2O_QSA_ALLOW_MTP is baked
+    # into the inner env by the launcher only when the serve script
+    # enables a valid C2O_MTP (1..2), i.e. exactly when the
+    # Qwen4ExpMTP draft (one extra QSA layer, independent of K)
+    # joins the KV-cache groups.
+    mtp_layers = 1 if os.environ.get("C2O_QSA_ALLOW_MTP") == "1" else 0
+    plan = memory_plan(config, args.context, args.concurrency, mtp_layers)
     print(json.dumps(plan, indent=2), flush=True)
 
     # Native Python frontend preserves the importable HF override callable.

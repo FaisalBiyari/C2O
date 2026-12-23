@@ -51,6 +51,14 @@ def apply_512k_override(hf_config):
     ):
         return hf_config
     if hf_config.architectures != ["Qwen4ExpForConditionalGeneration"]:
+        # MTP draft path: with
+        # speculative decoding on, SpeculativeConfig validation rewrites
+        # architectures to ["Qwen4ExpMTP"] (speculative.hf_config_override)
+        # and re-runs user hf_overrides on the draft config. The draft MTP
+        # module carries its own rope (config.mtp.rope_theta), so no YaRN
+        # rewrite is applied on the draft side.
+        if list(hf_config.architectures) == ["Qwen4ExpMTP"]:
+            return hf_config
         raise ValueError("C2O 512K YaRN requires the Flash Next target architecture")
     configure_512k_rope(get_hf_text_config(hf_config))
     return hf_config

@@ -69,6 +69,46 @@ fi
 TMP_AVAIL_G=$(df -BG /tmp | awk 'NR==2 {print $4}' | tr -d 'G')
 [ "$TMP_AVAIL_G" -ge 20 ] || { echo "FATAL: /tmp has ${TMP_AVAIL_G}G free; C32 boot needs >= 20G"; exit 1; }
 
+# MTP speculative decoding (C2O_MTP knob): C2O_MTP=K serves with
+# --speculative-config method=mtp and K draft tokens; C2O_MTP=0 = off
+# (default: the v0.13.x production regime, identical serve args).
+# K is limited to 1..2 on gfx90a: the HiSparse residency kernel has a
+# 65536 B per-block shared-memory cap; K=2 fits with
+# device_buffer_size=6176 (3*2051 = worst-case union of all
+# verification rows' top-k, padded to the 32-row kernel block; the
+# K=2 default buffer of (K+2)*2051=8204 rows needs 68752 B and does
+# not fit). required = 4*(2*(max_union+1)+3*cdiv(buf,32)+7)+2*buf
+# (vllm/v1/hisparse/runtime.py _check_residency_shared_memory); K>=3
+# needs (K+2)*2051 rows and does not fit. The H4 host pool plans the
+# MTP draft's extra QSA layer (memory_plan, mtp_layers in
+# examples/deployment/serve_c2o_hisparse.py).
+MTP_K=${C2O_MTP:-0}
+case "$MTP_K" in
+    0) ;; 
+    1|2)
+        export C2O_EXTRA_ARGS="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_K} --attention-config {\"hisparse_config\":{\"device_buffer_size\":6176}}"
+        export C2O_QSA_ALLOW_MTP=1
+        ;; 
+    *)
+        echo "FATAL: C2O_MTP=$MTP_K unsupported on gfx90a (K in {1,2} only; residency kernel 64 KB LDS cap)" >&2
+        exit 1
+        ;; 
+esac
+
+# CUDA graphs (Faisal 12-22: cover 1..96 one by one): MTP:2 decode is
+# uniform q=K+1=3 tokens/request, so steady-state decode batches are
+# 3,6,...,96 tokens. This vLLM version captures decode graphs per
+# REQUEST size (decode_cudagraph_capture_request_sizes; the varlen
+# 1..96 token grid is dspark-adapter only) -> 32 graphs, one per
+# request count, = full coverage of the 1..96 token range with no
+# padding. The deprecated token-keyed --cudagraph-capture-sizes flag
+# is NOT passed (it feeds the prefill/varlen path only in this
+# version). Compile config stays the verified base (mode=0 +
+# FULL_DECODE_ONLY, banked 679.8 t/s regime).
+CG_REQS=$(seq 1 32)
+export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY --decode-cudagraph-capture-request-sizes $CG_REQS"
+
+
 mkdir -p "$PLAN_DIR"
 export C2O_SRC=$TREE C2O_BUILD=$TREE C2O_MODEL C2O_PLAN_DIR=$PLAN_DIR C2O_PORT=$PORT C2O_PIN=$PIN
 [ "$DRY" = 1 ] && export C2O_DRY_RUN=1
@@ -79,6 +119,9 @@ echo "  venv    $VENV"
 echo "  model   $C2O_MODEL"
 echo "  plans   $PLAN_DIR (auto-generated per boot)"
 echo "  pin     ${PIN:-(none)}"
+MTP_SHOW=$( [ "$MTP_K" -ge 1 ] 2>/dev/null && echo "on, K=$MTP_K" || echo off )
+echo "  graphs  decode request sizes 1..32 (MTP:2 -> tokens 3..96; MTP-off -> tokens 1..32; one graph each)"
+echo "  mtp     $MTP_SHOW (C2O_MTP knob)"
 echo "  log     $TREE/serve-c32.log"
 echo "stop:    PID=\$(ss -H -ltnp \"sport = :$PORT\" | grep -oE \"pid=[0-9]+\" | head -1 | cut -d= -f2); kill -TERM -\$(ps -o pgid= -p \$PID | tr -d \" \")"
 
