@@ -132,7 +132,14 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     live, dist = live_nodes()
     seg_gib = SEGMENT_BYTES / GIB
     per_rank_gib = plan["physical_main_pool_gib"] / TP
-    pool_bytes = int(math.ceil(per_rank_gib / seg_gib) * seg_gib) * GIB
+    # Segment-exact in BYTES: the old GiB round-trip
+    # (int(ceil(count) * seg_gib) * GIB) truncated sub-GiB per-rank
+    # budgets. The 13-layer MTP draft pool is 211.25 GiB/rank = 845
+    # segments; int() dropped 0.25 GiB (1 segment/rank) and
+    # load_rank_plan correctly failed closed (need 845 segs > plan
+    # 844). The 12-layer budget lands on whole GiB, so MTP-off never
+    # exposed this.
+    pool_bytes = math.ceil(per_rank_gib / seg_gib) * SEGMENT_BYTES
     h4 = h4_plan(
         live, dist, list(nodes),
         pool_bytes_per_rank=pool_bytes,
