@@ -34,6 +34,7 @@ C2O_CONC=${C2O_CONC:-32}
 C2O_USER=${C2O_USER:-$(id -un)}
 C2O_LOCK=${C2O_LOCK:-$C2O_SRC/.serve-c32.lock}
 C2O_EXTRA_ARGS=${C2O_EXTRA_ARGS:-}
+CG_BAKED=${HISPARSE_SERVE_COMPILE_ARGS:---compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY}
 
 cd "$C2O_SRC"
 
@@ -143,7 +144,7 @@ exec sudo -n -u $C2O_USER env \\
   HISPARSE_SERVE_GMU=0.92 \\
   HISPARSE_SERVE_MBT=16384 \\
   HISPARSE_SERVE_HOST=0.0.0.0 \\
-  HISPARSE_SERVE_COMPILE_ARGS="${HISPARSE_SERVE_COMPILE_ARGS:---compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY}" \\
+  HISPARSE_SERVE_COMPILE_ARGS="${CG_BAKED//\"/\\\"}" \\
   HISPARSE_SERVE_EXTRA_ARGS="
 --served-model-name Qwen3.8-Flash-Next \\
 --enable-prefix-caching \\

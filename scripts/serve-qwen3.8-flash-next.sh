@@ -84,8 +84,26 @@ TMP_AVAIL_G=$(df -BG /tmp | awk 'NR==2 {print $4}' | tr -d 'G')
 # examples/deployment/serve_c2o_hisparse.py).
 MTP_K=${C2O_MTP:-0}
 case "$MTP_K" in
-    0) ;; 
+    0)
+        # v0.13.x production regime: verified base compile config
+        # (dot form); decode graphs use the vLLM default request
+        # ladder (1..max_num_seqs = 1..32, one graph per size).
+        export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY"
+        ;; 
     1|2)
+        # MTP:K. Decode graphs in this vLLM are request-count keyed
+        # (decode_cudagraph_capture_request_sizes; the token-keyed
+        # 1..96 grid is dspark/adaptive-verification only). MTP:2
+        # steady-state decode is q=3 tokens/request, so the 32
+        # request graphs cover tokens 3,6,...,96 — one per size, no
+        # padding (K=1, q=2, is covered by the same ladder). The
+        # list field has no dot- or top-level CLI flag in this
+        # vLLM (both rejected), and a partial JSON alongside the
+        # dot form is silently dropped by the parser — so the full
+        # config goes through the --compilation-config JSON (the
+        # launcher escapes quotes for the inner-script bake).
+        CG_JSON=$(python3 -c 'import json; print(json.dumps({"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY", "decode_cudagraph_capture_request_sizes": list(range(1, 33))}, separators=(",", ":")))')
+        export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config $CG_JSON"
         export C2O_EXTRA_ARGS="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_K} --attention-config {\"hisparse_config\":{\"device_buffer_size\":6176}}"
         export C2O_QSA_ALLOW_MTP=1
         ;; 
@@ -94,19 +112,6 @@ case "$MTP_K" in
         exit 1
         ;; 
 esac
-
-# CUDA graphs (Faisal 12-22: cover 1..96 one by one): MTP:2 decode is
-# uniform q=K+1=3 tokens/request, so steady-state decode batches are
-# 3,6,...,96 tokens. This vLLM version captures decode graphs per
-# REQUEST size (decode_cudagraph_capture_request_sizes; the varlen
-# 1..96 token grid is dspark-adapter only) -> 32 graphs, one per
-# request count, = full coverage of the 1..96 token range with no
-# padding. The deprecated token-keyed --cudagraph-capture-sizes flag
-# is NOT passed (it feeds the prefill/varlen path only in this
-# version). Compile config stays the verified base (mode=0 +
-# FULL_DECODE_ONLY, banked 679.8 t/s regime).
-CG_REQS=$(seq 1 32)
-export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config.mode=0 --compilation-config.cudagraph_mode=FULL_DECODE_ONLY --decode-cudagraph-capture-request-sizes $CG_REQS"
 
 
 mkdir -p "$PLAN_DIR"
