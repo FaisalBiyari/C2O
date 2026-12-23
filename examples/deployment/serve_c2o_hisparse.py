@@ -207,7 +207,15 @@ def main() -> None:
     if not 1 <= args.port <= 65535:
         parser.error("port must be 1..65535")
     config = json.loads((args.model / "config.json").read_text())
-    if args.launch and os.environ.get("C2O_MODEL_PREWARM", "1") != "0":
+    # Opt-in (C2O_MODEL_PREWARM=1): pre-warming alone does NOT help the
+    # H4 plan - the MemFree-basis planner would count the resident model
+    # cache as occupied, shrinking the budget below the 13-layer MTP
+    # demand (observed 12-23: capacity 2854 < demand 3380 after a 335
+    # GiB prewarm). The model cache is instead released with fadvise
+    # DONTNEED immediately before the pool allocation (binding.py), so
+    # plan-time free == allocation-time free. Keep prewarm off unless
+    # iterating on boot time with a plan already known to fit.
+    if args.launch and os.environ.get("C2O_MODEL_PREWARM", "0") == "1":
         prewarm_model_cache(args.model)
     # MTP draft layer in the pool plan: C2O_QSA_ALLOW_MTP is baked
     # into the inner env by the launcher only when the serve script

@@ -7,11 +7,16 @@ from collections.abc import Callable, Mapping
 from copy import copy
 from dataclasses import replace
 from math import gcd, lcm
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import os
 
 import torch
 
 from vllm.config import VllmConfig
+from vllm.logger import init_logger
+
 from vllm.model_executor.layers.mamba.abstract import (
     get_mamba_prefill_checkpoint_alignment,
 )
@@ -209,6 +214,47 @@ def allocate_hisparse_kv_caches(
     return kv_caches
 
 
+GIB = 1 << 30
+
+logger = init_logger(__name__)
+
+def release_model_page_cache(vllm_config: VllmConfig) -> None:
+    '''Release model file page cache before the H4 pinned-pool allocation.
+
+    The H4 host pool is ANON memory allocated under mbind(BIND, node)
+    policy. If the model file cache (hundreds of GiB, one RAID0 stripe
+    per node) is still resident when the pool is allocated, node-local
+    anonymous allocation beyond MemFree forces synchronous
+    direct-reclaim of that node's cache, racing the other
+    workers' concurrent allocations and degrading into a
+    NUMA-policy OOM-kill (observed 12-23: 13-layer MTP draft pool,
+    nodemask=7, twice). After load_model the weights live in HBM and
+    the host cache is useless, so release it here - immediately before
+    the pool allocation - with posix_fadvise(DONTNEED) per file. All
+    ranks run this in parallel; it is idempotent.
+    '''
+    model_path = Path(vllm_config.model_config.model)
+    if not model_path.is_dir():
+        return
+    files = [p for p in model_path.rglob('*') if p.is_file()]
+    released = 0
+    for p in files:
+        try:
+            fd = os.open(p, os.O_RDONLY)
+        except OSError:
+            continue
+        try:
+            os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            released += p.stat().st_size
+        except OSError:
+            pass
+        finally:
+            os.close(fd)
+    logger.info(
+        'MODEL_CACHE_RELEASED files=%d bytes=%.2f GiB (before H4 pool allocation)'
+        , len(files), released / GIB)
+
+
 def init_hisparse_kv_cache(
     kv_cache_config: KVCacheConfig,
     device: torch.device,
@@ -219,6 +265,7 @@ def init_hisparse_kv_cache(
     allocate: Callable[[int], torch.Tensor] | None = None,
 ) -> dict[str, Any]:
     """Allocate and bind HiSparse caches within the caller's allocation context."""
+    release_model_page_cache(vllm_config)
     backend = get_hisparse_backend()
     backend.validate_kv_cache_config(kv_cache_config)
     host_pool = get_hisparse_host_pool(vllm_config, kv_cache_config)
