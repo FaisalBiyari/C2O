@@ -106,6 +106,11 @@ case "$MTP_K" in
         export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config $CG_JSON"
         export C2O_EXTRA_ARGS="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_K} --attention-config {\"hisparse_config\":{\"device_buffer_size\":6176}}"
         export C2O_QSA_ALLOW_MTP=1
+        # Node-local RAM buffer: keep 512K x C32 (Faisal 12-23: 300K
+        # rejected) and shrink the unused buffer from ~66 to ~32 GiB
+        # (the C32 64K step hung inside the 66 GiB slack: SVM restore
+        # storm + swap). 17 segments/rank x 256 MiB = +4.25 GiB/rank.
+        export C2O_POOL_EXTRA_SEGMENTS=17
         # Eager draft: the speculator's own graph capture does not fit
         # the 13-layer MTP pool's per-node margin (node 7, 231 GiB).
         export C2O_SPEC_EAGER=1

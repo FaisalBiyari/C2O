@@ -170,6 +170,19 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     # 844). The 12-layer budget lands on whole GiB, so MTP-off never
     # exposed this.
     pool_bytes = math.ceil(per_rank_gib / seg_gib) * SEGMENT_BYTES
+    # Node-local buffer sizing (C2O_POOL_EXTRA_SEGMENTS, default 0):
+    # extra pool segments per rank beyond the KV budget. The 524K x C32
+    # MTP:2 plan (845 segs/rank) left ~66 GiB of unallocated node-local
+    # free RAM; the C32 64K step hung inside that slack (amdgpu SVM
+    # page-restore storm + 7.7 GiB swapped, 12-23). 17 extra segments
+    # absorb the slack on the one-worker-home nodes, leaving a total
+    # buffer of ~32 GiB (directive 12-23: keep 512K, buffer 64 -> 32).
+    extra_segs = int(os.environ.get("C2O_POOL_EXTRA_SEGMENTS", "0"))
+    if extra_segs < 0:
+        raise ValueError("C2O_POOL_EXTRA_SEGMENTS must be >= 0")
+    if extra_segs:
+        pool_bytes += extra_segs * SEGMENT_BYTES
+        plan["physical_main_pool_gib"] = round(pool_bytes / GIB, 2)
     h4 = h4_plan(
         live, dist, list(nodes),
         pool_bytes_per_rank=pool_bytes,
