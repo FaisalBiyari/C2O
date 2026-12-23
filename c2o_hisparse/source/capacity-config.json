@@ -1,0 +1,41 @@
+{
+  "pool_device_bytes": 4350665436,
+  "concurrency": 32,
+  "context": 524288,
+  "prompt_tokens": 524224,
+  "counts": [
+    256,
+    256,
+    256,
+    256,
+    128,
+    42112
+  ],
+  "total": 43265,
+  "rows": 16845200,
+  "segments": 65,
+  "host_pool_bytes": 17448304640,
+  "host_bytes": 1814623682560,
+  "arena_bytes": 17913856000,
+  "arena_groups": [
+    1263206400,
+    1263206400,
+    1263206400,
+    105267200,
+    3760128,
+    14015209472
+  ],
+  "hot": 6160,
+  "pf_cap": 32768,
+  "group_slots": 1,
+  "batch": 16384,
+  "prefill": 400,
+  "profile": "compact",
+  "ple_bytes": 102400491520,
+  "reserve_bytes": 4294967296,
+  "boundary_required": false,
+  "allocation_only": false,
+  "control_nonce": "b1a699d1dfe3596575a9fea5c076c67e",
+  "prefill_cache_policy": "uncached",
+  "scratch_policy": "actual_union_1024_rows"
+}

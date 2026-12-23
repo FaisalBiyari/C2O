@@ -1,0 +1,338 @@
+[
+  {
+    "rank": 0,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 0,
+        "vocab_end": 40000192,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "6fa72c1e2268f923fe9b50cce5a2424a70257eadd1a6fe025152ecba36735a0b",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "7fe064600000 prefer=static:2 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N2=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14412939264,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 1,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 40000192,
+        "vocab_end": 80000384,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "dac15f730bdd909f4e27a51a72704e7193f757fcf210348118e5d15a9da32fab",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "7881f4600000 prefer=static:2 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N2=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14227079168,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 2,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 80000384,
+        "vocab_end": 120000576,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "5dfe2f89f81e4a79f52de179a5dab865e8d3499efb350dceb7ea1c8353b3e619",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "7efa18600000 prefer=static:3 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N3=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14211612672,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 3,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 120000576,
+        "vocab_end": 160000768,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "bf1af5caa972a9d9a6e8db4f69d993643d4b1ad22685f9a56a8522cc906ee4d1",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "784dac600000 prefer=static:3 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N3=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14227079168,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 4,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 160000768,
+        "vocab_end": 200000960,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "8d28c378d383c8018f2e7137e549d79401fbac7f4a19b42de44a458a197a5462",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "740623000000 prefer=static:6 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N6=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14227079168,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 5,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 200000960,
+        "vocab_end": 240001152,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "ec004a25fa15df0de0c008a29c3b31fae54717b87d50f5964ccabe9d945f2a8f",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "7688d3000000 prefer=static:6 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N6=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14211612672,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 6,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 240001152,
+        "vocab_end": 280001344,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "1f6da780a93489ef4119a0fdd6c52455fe84561cbfcdf3b1cc8a8a1f9b4e2baa",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "731a3fe00000 prefer=static:7 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N7=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14412939264,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  },
+  {
+    "rank": 7,
+    "mode": "pinned",
+    "layers": [
+      {
+        "name": "language_model.model.layers.1.ple.ple_embedding",
+        "backend": "Qwen4ExpPLEPinnedHostEmbedding",
+        "shape": [
+          40000192,
+          160
+        ],
+        "dtype": "torch.bfloat16",
+        "weight_bytes": 12800061440,
+        "device": "cpu",
+        "pinned": true,
+        "vocab_start": 280001344,
+        "vocab_end": 320001536,
+        "vocab_size": 320001536,
+        "tp_size": 8,
+        "etp_dp_size": 1,
+        "reduce_results": true,
+        "sequence_parallel": false,
+        "reduce_scatter": false,
+        "ngram_heads": 16,
+        "embedding_dim": 2560,
+        "sampled_rows": 64,
+        "sample_sha256": "2b4c18ed851c4789687c0a33859ec7f41150fb5582208eb69b272eb597976a4f",
+        "raw_lookup_exact": true,
+        "numa_vmas": [
+          {
+            "overlap_bytes": 12800061440,
+            "vma_bytes": 17179869184,
+            "numa_maps": "75ea40600000 prefer=static:7 file=/dev/zero\\040(deleted) dirty=4194304 active=0 N7=4194304 kernelpagesize_kB=4"
+          }
+        ]
+      }
+    ],
+    "free_hbm_bytes": 14227079168,
+    "total_hbm_bytes": 68702699520,
+    "allocated_bytes": 46232700416,
+    "reserved_bytes": 51306823680
+  }
+]
