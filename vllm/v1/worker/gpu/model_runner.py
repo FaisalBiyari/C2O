@@ -1801,11 +1801,15 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     import hashlib
 
                     _row0 = logits[0].float().cpu().numpy()
+                    _in_tok = int(input_batch.input_ids[0].item())
+                    _pos = int(input_batch.positions[0].item())
                     with open(self._c2o_logits_sha_path, "a") as _fh:
                         _fh.write(
-                            "%d %s %d\n"
+                            "%d %d %d %s %d\n"
                             % (
                                 self._c2o_logits_sha_step,
+                                _in_tok,
+                                _pos,
                                 hashlib.sha256(_row0.tobytes()).hexdigest(),
                                 int(_row0.argmax()),
                             )
