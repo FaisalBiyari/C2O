@@ -2,10 +2,10 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Inference-only Qwen4Exp model."""
 
-from collections.abc import os
-import Iterable
+from collections.abc import Iterable
 from itertools import islice
 
+import os
 import torch
 from torch import nn
 from transformers import Qwen4ExpConfig, Qwen4ExpTextConfig
