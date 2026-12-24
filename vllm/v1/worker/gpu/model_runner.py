@@ -17,6 +17,7 @@ instead of embedding feature-specific logic directly.
 """
 
 import functools
+import os
 import gc
 import time
 from collections.abc import Iterable, Iterator
@@ -1799,6 +1800,19 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 # Draft logits are needed for probabilistic rejection sampling.
                 self.speculator.draft_logits,
             )
+            # C2O drift guard: re-resolve near-tie verification rows at
+            # q=1 so greedy MTP:2 output stays bit-identical to MTP-off
+            # (T-gate). Off unless C2O_DRIFT_GUARD=1.
+            if os.environ.get("C2O_DRIFT_GUARD") == "1":
+                if getattr(self, "_c2o_drift_guard", None) is None:
+                    from vllm.v1.worker.gpu.spec_decode.drift_guard import (
+                        DriftGuard,
+                    )
+
+                    self._c2o_drift_guard = DriftGuard(self)
+                sampler_output = self._c2o_drift_guard.fix(
+                    sampler_output, logits, input_batch
+                )
 
         if shard_metadata is not None:
             # Gather the sharded sampler outputs from the TP ranks into a single
