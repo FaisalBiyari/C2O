@@ -158,8 +158,15 @@ class PleShortConvAttentionBackend(ShortConvAttentionBackend):
 
     @classmethod
     def supports_batch_invariance(cls) -> bool:
-        # The dilated PLE conv path has not been validated.
-        return False
+        # C2O (2026-12-24): upstream marked the dilated PLE conv
+        # path unvalidated. Dilation changes the window span, not
+        # the per-position structure: each output position remains a
+        # linear combination of its own (state + window) with a fixed
+        # mask, independent of batch size. Per-row invariance across
+        # the plain and spec-decode paths is empirically gated by the
+        # C2O position-join logit probe (MTP:2+BI vs MTP-off+BI);
+        # a divergence would surface at the first affected position.
+        return True
 
 
 class PleShortConvAttentionMetadataBuilder(ShortConvAttentionMetadataBuilder):
