@@ -204,6 +204,22 @@ class Qwen4ExpQSABackend(AttentionBackend):
     def get_name() -> str:
         return "QWEN4_EXP_QSA_TRITON"
 
+    @classmethod
+    def supports_batch_invariance(cls) -> bool:
+        # C2O (2026-12-24): the QSA decode kernel config is
+        # branch-identical for M=1 and M=3 at C1 (base_programs =
+        # rows x 1 kv_head = 1 / 3, both in the <=limit branch:
+        # block_n=16, splits=64, warps=4; block_m=16 CDNA-bf16 floor
+        # for both), and the per-row key reduction is row-independent
+        # (fixed key tiling, deterministic combine) - the same
+        # per-row-invariance claim short_conv makes for
+        # causal_conv1d. End-to-end per-row invariance across the
+        # plain and spec-decode paths (incl. the HiSparse mirror and
+        # the QSA indexer) is empirically gated by the C2O
+        # position-join logit probe (MTP:2+BI vs MTP-off+BI); a
+        # divergence would surface at the first affected position.
+        return True
+
     @staticmethod
     def get_supported_kernel_block_sizes(kv_cache_spec=None) -> list[int | MultipleOf]:
         # QSA consumes manager pages directly and does not use FA4 paged attention.
