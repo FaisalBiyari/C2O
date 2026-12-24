@@ -190,6 +190,13 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     node_floor_gib = float(os.environ.get("C2O_POOL_NODE_FLOOR_GIB", "0"))
     if node_floor_gib < 0:
         raise ValueError("C2O_POOL_NODE_FLOOR_GIB must be >= 0")
+    # Per-worker floor increment (C2O_POOL_WORKER_FLOOR_GIB, 0 =
+    # off): each homed worker adds ~11 GiB of non-POOL non-PLE
+    # overhead (boot-12 sampler); pool-only nodes get only the
+    # node base.
+    worker_floor_gib = float(os.environ.get("C2O_POOL_WORKER_FLOOR_GIB", "0"))
+    if worker_floor_gib < 0:
+        raise ValueError("C2O_POOL_WORKER_FLOOR_GIB must be >= 0")
     # Global other-reserve override (C2O_GLOBAL_RESERVE_GIB;
     # 0 = the memory plan's own reserve_gib, 128). 12-24 MTP:2
     # budget: socket-B (981.8 GiB fresh) must hold pool 845.0 +
@@ -209,6 +216,7 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
         ple_bytes_total=int(plan["ple_planning_gib"] * GIB + 0.999),
         global_reserve_bytes=int(global_reserve_gib * GIB + 0.999),
         node_floor_bytes=int(node_floor_gib * GIB),
+        worker_floor_bytes=int(worker_floor_gib * GIB),
         production=True,
     )
     plan_dir = Path(os.environ.get("C2O_H4_PLAN_DIR", "/tmp"))

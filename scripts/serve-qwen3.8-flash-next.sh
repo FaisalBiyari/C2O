@@ -128,8 +128,17 @@ case "$MTP_K" in
         # 13 GiB per-node floor (socket-B stays feasible: 20
         # segments of headroom) and re-release the model cache
         # right before the pool allocation (runtime.py).
-        export C2O_GLOBAL_RESERVE_GIB=64
-        export C2O_POOL_NODE_FLOOR_GIB=13
+        # Boot-12 (12-24 09:01) OOMed DURING graph capture: the
+        # uniform 13 GiB floor under-budgeted the per-worker
+        # overhead (each homed worker adds ~11 GiB of non-POOL
+        # non-PLE: other /dev/shm + anon + TTM/SVM/SCG; pool-only
+        # nodes ~2 GiB). Worker-aware floors: 4 GiB node base +
+        # 12 GiB/worker (28 on two-worker nodes, 4 on pool-only).
+        # Other-reserve 64 -> 24 GiB (phantom planning slack;
+        # Faisal 12-24: total free may drop to 20 GiB).
+        export C2O_GLOBAL_RESERVE_GIB=24
+        export C2O_POOL_NODE_FLOOR_GIB=4
+        export C2O_POOL_WORKER_FLOOR_GIB=12
         export HISPARSE_POOL_MLOCK=1
         # Eager draft: the speculator's own graph capture does not fit
         # the 13-layer MTP pool's per-node margin (node 7, 231 GiB).
