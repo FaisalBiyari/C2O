@@ -1784,6 +1784,11 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     "C2O_LOGITS_SHA_FILE", "./logits-sha.log"
                 )
                 self._c2o_logits_sha_step = 0
+                try:
+                    with open(self._c2o_logits_sha_path + ".enabled", "a") as _fh:
+                        _fh.write("%d\n" % os.getpid())
+                except Exception:
+                    pass
         if _sha_on and logits.shape[0] > 0:
             _rids = getattr(input_batch, "req_ids", None)
             if not (
