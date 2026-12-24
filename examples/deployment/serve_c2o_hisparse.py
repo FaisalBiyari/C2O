@@ -190,11 +190,24 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     node_floor_gib = float(os.environ.get("C2O_POOL_NODE_FLOOR_GIB", "0"))
     if node_floor_gib < 0:
         raise ValueError("C2O_POOL_NODE_FLOOR_GIB must be >= 0")
+    # Global other-reserve override (C2O_GLOBAL_RESERVE_GIB;
+    # 0 = the memory plan's own reserve_gib, 128). 12-24 MTP:2
+    # budget: socket-B (981.8 GiB fresh) must hold pool 845.0 +
+    # PLE 47.7 + other + 4x floor. At other=16/node the max floor
+    # is 6.3 GiB - below the ~3.4 GiB unbudgeted worker runtime
+    # that lands in the window (boot 11 OOM: margin 6.4, observed
+    # 3.0). other=8/node funds a 13 GiB floor; Faisal 12-24
+    # approved total free down to 20 GiB.
+    global_reserve_gib = float(os.environ.get("C2O_GLOBAL_RESERVE_GIB", "0"))
+    if global_reserve_gib < 0:
+        raise ValueError("C2O_GLOBAL_RESERVE_GIB must be >= 0")
+    if global_reserve_gib == 0:
+        global_reserve_gib = plan["reserve_gib"]
     h4 = h4_plan(
         live, dist, list(nodes),
         pool_bytes_per_rank=pool_bytes,
         ple_bytes_total=int(plan["ple_planning_gib"] * GIB + 0.999),
-        global_reserve_bytes=int(plan["reserve_gib"] * GIB + 0.999),
+        global_reserve_bytes=int(global_reserve_gib * GIB + 0.999),
         node_floor_bytes=int(node_floor_gib * GIB),
         production=True,
     )

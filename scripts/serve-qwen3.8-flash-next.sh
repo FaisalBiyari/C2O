@@ -118,7 +118,18 @@ case "$MTP_K" in
         # cause of the C32 64K SVM restore-storm hang 12-23). Needs
         # the serve user's memlock cap raised (/etc/security/
         # limits.d/60-faisal-memlock.conf).
-        export C2O_POOL_NODE_FLOOR_GIB=6
+        # Boot-11 (12-24) OOM'd with the 6 GiB floor: the plan margin
+        # on node 7 was 6.4 GiB but ~3.4 GiB of unbudgeted worker
+        # runtime (2 workers' Python/torch/HIP + SVM page tables)
+        # lands between plan time and the allocation, plus a cache
+        # re-fill race from sibling ranks still loading. With
+        # Faisal's 12-24 approval (total free may drop to 20 GiB),
+        # redirect the global other-reserve 128 -> 64 GiB into a
+        # 13 GiB per-node floor (socket-B stays feasible: 20
+        # segments of headroom) and re-release the model cache
+        # right before the pool allocation (runtime.py).
+        export C2O_GLOBAL_RESERVE_GIB=64
+        export C2O_POOL_NODE_FLOOR_GIB=13
         export HISPARSE_POOL_MLOCK=1
         # Eager draft: the speculator's own graph capture does not fit
         # the 13-layer MTP pool's per-node margin (node 7, 231 GiB).

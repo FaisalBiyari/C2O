@@ -316,6 +316,19 @@ class HiSparseHostPool:
             check_hisparse_host_memory(size)
             plan_path = os.environ.get("C2O_H4_PLAN")
             if plan_path:
+                # Second model-cache release (12-24 boot-11 forensics):
+                # the binding-time DONTNEED ran before this rank's
+                # pool allocation, but sibling ranks still loading
+                # re-fill the page cache on this node in between
+                # (up to ~16 GiB measured on a 2-worker node). The
+                # re-release right before the mbind allocation
+                # shrinks the re-fill race from the whole load
+                # (~8 min) to ~1 s. Idempotent; all ranks run it.
+                from vllm.v1.hisparse.binding import (
+                    release_model_page_cache,
+                )
+
+                release_model_page_cache(self.vllm_config)
                 self.backing, self.registered = allocate_numa_bound_host_pool(
                     size, plan_path)
             else:
