@@ -808,6 +808,15 @@ class QSAIndexerBackend(AttentionBackend):
     def get_name() -> str:
         return "QWEN4_EXP_QSA_INDEXER"
 
+    @classmethod
+    def supports_batch_invariance(cls) -> bool:
+        # C2O (2026-12-24): key-only dummy backend - performs no
+        # attention computation (get_impl_cls raises; the indexer
+        # math runs out-of-band in the QSA layer forward). Exists
+        # purely to register the indexer KV cache role. Batch
+        # invariance is vacuous.
+        return True
+
     @staticmethod
     def get_impl_cls():
         raise NotImplementedError(
