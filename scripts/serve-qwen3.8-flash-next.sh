@@ -106,11 +106,20 @@ case "$MTP_K" in
         export HISPARSE_SERVE_COMPILE_ARGS="--compilation-config $CG_JSON"
         export C2O_EXTRA_ARGS="--speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":$MTP_K} --attention-config {\"hisparse_config\":{\"device_buffer_size\":6176}}"
         export C2O_QSA_ALLOW_MTP=1
-        # Node-local RAM buffer: keep 512K x C32 (Faisal 12-23: 300K
-        # rejected) and shrink the unused buffer from ~66 to ~32 GiB
-        # (the C32 64K step hung inside the 66 GiB slack: SVM restore
-        # storm + swap). 17 segments/rank x 256 MiB = +4.25 GiB/rank.
-        export C2O_POOL_EXTRA_SEGMENTS=17
+        # Node-local RAM safety (Faisal 12-23/24): keep 512K x C32
+        # (845 segments/rank - the 512K budget; 300K rejected). The
+        # H4 plan enforces a 6 GiB per-node MemFree floor for the
+        # allocation window (the 30 GiB total buffer variant
+        # OOM-panicked the machine 12-24; an 8 GiB floor is infeasible
+        # for socket-B at 512K x C32 (FAIL_CLOSED by design); 6 GiB is
+        # the boot-7 proven profile, now enforced by the planner
+        # (~69 GiB buffer). The pool is
+        # mlocked so GPU-visible pages can never be swapped (root
+        # cause of the C32 64K SVM restore-storm hang 12-23). Needs
+        # the serve user's memlock cap raised (/etc/security/
+        # limits.d/60-faisal-memlock.conf).
+        export C2O_POOL_NODE_FLOOR_GIB=6
+        export HISPARSE_POOL_MLOCK=1
         # Eager draft: the speculator's own graph capture does not fit
         # the 13-layer MTP pool's per-node margin (node 7, 231 GiB).
         export C2O_SPEC_EAGER=1

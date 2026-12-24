@@ -183,11 +183,19 @@ def verify_host(plan: dict, nodes: list[int]) -> None:
     if extra_segs:
         pool_bytes += extra_segs * SEGMENT_BYTES
         plan["physical_main_pool_gib"] = round(pool_bytes / GIB, 2)
+    # Per-node MemFree floor for the allocation window
+    # (C2O_POOL_NODE_FLOOR_GIB, default 0 = legacy budget). 12-24:
+    # without it, the 30 GiB-buffer MTP:2 plan left nodes at 0 GiB
+    # free in the window and OOM-panicked the machine.
+    node_floor_gib = float(os.environ.get("C2O_POOL_NODE_FLOOR_GIB", "0"))
+    if node_floor_gib < 0:
+        raise ValueError("C2O_POOL_NODE_FLOOR_GIB must be >= 0")
     h4 = h4_plan(
         live, dist, list(nodes),
         pool_bytes_per_rank=pool_bytes,
         ple_bytes_total=int(plan["ple_planning_gib"] * GIB + 0.999),
         global_reserve_bytes=int(plan["reserve_gib"] * GIB + 0.999),
+        node_floor_bytes=int(node_floor_gib * GIB),
         production=True,
     )
     plan_dir = Path(os.environ.get("C2O_H4_PLAN_DIR", "/tmp"))

@@ -94,7 +94,8 @@ def socket_groups(nodes: dict[int, Node], distances: dict[int, list[int]]) -> tu
 
 def plan(nodes: dict[int, Node], distances: dict[int, list[int]], homes: list[int],
          pool_bytes_per_rank: int, ple_bytes_total: int, global_reserve_bytes: int,
-         *, segment_bytes: int = SEGMENT_BYTES, production: bool = False) -> dict:
+         *, segment_bytes: int = SEGMENT_BYTES, production: bool = False,
+         node_floor_bytes: int = 0) -> dict:
     if production:
         # PRODUCTION_V1 plans are consumed by serving workers. The capacity
         # snapshot that produced them must be current (launcher preflight,
@@ -131,7 +132,14 @@ def plan(nodes: dict[int, Node], distances: dict[int, list[int]], homes: list[in
         # mid-allocation). Clean file cache is recorded in the plan
         # for observability, never budgeted.
         available = node.free
-        raw_budget = max(0, available - reserve)
+        # Per-node floor (C2O_POOL_NODE_FLOOR_GIB): the allocation
+        # window needs node-local MemFree beyond the pool itself
+        # (worker page tables, SVM structures, shmem init).
+        # Observed 12-24: a 30 GiB total buffer left nodes at 0 GiB
+        # free in the window; a NUMA-policy OOM then killed a worker
+        # inside the amdgpu SVM ioctl and panicked the machine
+        # (vmcore 202612240006). Default 0 = legacy budget.
+        raw_budget = max(0, available - reserve - node_floor_bytes)
         cap = raw_budget // segment_bytes
         capacities[n] = cap
         node_info[n] = {'mem_total_bytes': node.total, 'mem_free_bytes': node.free,
@@ -146,8 +154,9 @@ def plan(nodes: dict[int, Node], distances: dict[int, list[int]], homes: list[in
         ranks = [r for r, h in enumerate(homes) if h in group]
         demand = segment_count * len(ranks)
         if sum(capacities[n] for n in group) < demand:
-            raise ValueError(f'FAIL_CLOSED socket={group} capacity_segments={sum(capacities[n] for n in group)} demand_segments={demand} deficits_by_node={node_info}'
-                             ' The pinned pool is budgeted against per-node MemFree. Release page cache '
+            raise ValueError(f'FAIL_CLOSED socket={group} capacity_segments={sum(capacities[n] for n in group)} demand_segments={demand} node_floor_GiB={node_floor_bytes >> 30} deficits_by_node={node_info}'
+                             ' The pinned pool is budgeted against per-node MemFree minus '
+                             'the node floor. Release page cache '
                              '(sync; echo 3 > /proc/sys/vm/drop_caches) or free node-local memory, then '
                              're-run the preflight so a fresh plan is generated.')
         # One immutable global assignment: spread each round across ranks.

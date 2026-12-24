@@ -257,7 +257,9 @@ def allocate_numa_bound_host_pool(size: int, plan_path: str) -> tuple[torch.Tens
         Path(plan_path), rank, expected_pool_bytes=size,
         expected_homes=expected_homes,
         expected_segment_bytes=SEGMENT_BYTES, allow_dry_run=False)
-    pool = allocate_bound_pool(segments, segment_bytes=SEGMENT_BYTES)
+    pool = allocate_bound_pool(
+        segments, segment_bytes=SEGMENT_BYTES,
+        mlock=os.environ.get("HISPARSE_POOL_MLOCK", "0") == "1")
     tensor = pool.as_torch_tensor((pool.size,), torch.int8)
     try:
         pin_tensor(tensor)
@@ -268,9 +270,9 @@ def allocate_numa_bound_host_pool(size: int, plan_path: str) -> tuple[torch.Tens
         raise
     logger.info(
         "H4 NUMA-bound host pool: rank=%d need=%.4f GiB plan_pool=%.4f GiB "
-        "segments=%d nodes=%s plan_sha256=%s",
+        "segments=%d nodes=%s plan_sha256=%s mlock=%s",
         rank, size / 2**30, pool.size / 2**30, len(segments),
-        sorted(set(segments)), plan_sha)
+        sorted(set(segments)), plan_sha, "on" if pool.mlocked else "off")
     return tensor[:size], tensor
 
 

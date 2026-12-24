@@ -36,6 +36,7 @@ class BoundPool:
     size: int
     segment_bytes: int
     nodes: tuple[int, ...]
+    mlocked: bool = False
     _adopted_by_torch: bool = False
 
     def as_torch_tensor(self, shape: tuple[int, ...], dtype):
@@ -108,6 +109,7 @@ def allocate_bound_pool(
     segment_nodes: Sequence[int], *,
     segment_bytes: int = DEFAULT_SEGMENT_BYTES,
     fault_after_runs: int | None = None,
+    mlock: bool = False,
 ) -> BoundPool:
     """Bind/touch/verify a private contiguous virtual allocation.
 
@@ -154,8 +156,36 @@ def allocate_bound_pool(
             libc.memset(ctypes.c_void_p(base + offset), 0, ctypes.c_size_t(length))
         if fault_after_runs == len(runs):
             raise NumaAllocationError(f'injected failure after {len(runs)} runs', base)
+        mlocked = False
+        if mlock:
+            # Pin the pool against swap/reclaim. The pool pages are
+            # GPU-visible via SVM/HMM; swapping them out under load
+            # forces the amdgpu svm_range_restore_work path (observed
+            # 12-23: C32 64K step saturated the restore workqueue while
+            # worker pages sat in swap - 97% of the 8G swap file).
+            # mlock makes eviction impossible by construction. Fails
+            # closed: RLIMIT_MEMLOCK must cover the whole pool (the
+            # serve user's cap is raised in /etc/security/limits.d/).
+            try:
+                import resource
+                resource.setrlimit(
+                    resource.RLIMIT_MEMLOCK,
+                    (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+            except (ValueError, OSError):
+                pass  # hard limit stays; the mlock below enforces the cap
+            libc.mlock.argtypes = (ctypes.c_void_p, ctypes.c_size_t)
+            libc.mlock.restype = ctypes.c_int
+            code = libc.mlock(ctypes.c_void_p(base), ctypes.c_size_t(total))
+            if code:
+                err = ctypes.get_errno()
+                raise NumaAllocationError(
+                    f'mlock errno={err}: {os.strerror(err)} '
+                    f'(RLIMIT_MEMLOCK must cover {total} bytes; raise it '
+                    f'in /etc/security/limits.d/ for the serve user)', base)
+            mlocked = True
         _verify_range(base, total, runs, page)
-        return BoundPool(backing, base, total, segment_bytes, nodes)
+        return BoundPool(backing, base, total, segment_bytes, nodes,
+                         mlocked=mlocked)
     except BaseException:
         backing.close()  # kernel releases all touched pages and policies
         raise
