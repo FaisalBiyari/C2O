@@ -184,7 +184,7 @@ class DriftGuard:
                 mbt = block_tables[gid]  # [M, width]
                 blk = (pos_cpu - 1) // mbs
                 blk = torch.clamp(blk, 0, mbt.shape[1] - 1).to(dev)
-                rows_bt = mbt[ar, blk].reshape(-1)
+                rows_bt = mbt[ar, blk].reshape(-1).to(torch.int64)
                 mamba_saves.append(
                     (state, state.index_select(0, rows_bt).clone(), rows_bt)
                 )
@@ -259,7 +259,25 @@ class DriftGuard:
             return sampler_output
 
         # Rare path: pull details to host and walk the affected requests.
+        # Wrapped: the guard degrades to status-quo output on any
+        # internal error - it must never kill the engine.
         self._recompute_steps += 1
+        try:
+            return self._fix_rare(gap, top2, sampler_output, input_batch)
+        except Exception as exc:  # noqa: BLE001 - log + degrade
+            import traceback
+
+            print(
+                f"[drift-guard] step {self._steps}: RECOMPUTE FAILED "
+                f"({exc!r}); returning unguarded output",
+                file=sys.stderr, flush=True
+            )
+            traceback.print_exc(file=sys.stderr)
+            return sampler_output
+
+    def _fix_rare(self, gap, top2, sampler_output, input_batch):
+        r = self.runner
+        K = r.num_speculative_steps
         gap_cpu = gap.cpu()
         idx_cpu = top2.indices.cpu()
         ids_cpu = input_batch.input_ids[: input_batch.num_tokens].cpu()
