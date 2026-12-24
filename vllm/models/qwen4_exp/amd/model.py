@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Inference-only Qwen4Exp model."""
 
-from collections.abc import Iterable
+from collections.abc import os
+import Iterable
 from itertools import islice
 
 import torch
@@ -415,6 +416,26 @@ class Qwen4ExpMixtureOfExperts(MixtureOfExperts):
             moe.experts.update_expert_map()
 
 
+# C2O_LAYER_SHA=1: per-layer row-0 hidden-state fingerprint (path-B
+# layer-localization probe). Decode steps only; the step counter aligns
+# 1:1 with the C2O_LOGITS_SHA step counter.
+_C2O_LAYER_SHA = None
+_C2O_LAYER_SHA_PATH = None
+_C2O_LAYER_SHA_STEP = 0
+_C2O_LAYER_SHA_ACTIVE = False
+
+
+def _c2o_layer_sha_on() -> bool:
+    global _C2O_LAYER_SHA, _C2O_LAYER_SHA_PATH
+    if _C2O_LAYER_SHA is None:
+        _C2O_LAYER_SHA = os.environ.get("C2O_LAYER_SHA") == "1"
+        if _C2O_LAYER_SHA:
+            _C2O_LAYER_SHA_PATH = os.environ.get(
+                "C2O_LAYER_SHA_FILE", "./layer-sha.log"
+            )
+    return _C2O_LAYER_SHA
+
+
 @support_torch_compile(
     dynamic_arg_dims={
         "input_ids": 0,
@@ -567,6 +588,28 @@ class Qwen4ExpModel(nn.Module):
                 query_start_loc=query_start_loc,
                 ngram_context=ngram_context,
             )
+            global _C2O_LAYER_SHA_STEP, _C2O_LAYER_SHA_ACTIVE
+            if _c2o_layer_sha_on() and hidden_states.shape[0] <= 4:
+                _C2O_LAYER_SHA_ACTIVE = True
+                try:
+                    import hashlib
+
+                    _h0 = hidden_states[0].float().cpu().numpy()
+                    with open(_C2O_LAYER_SHA_PATH, "a") as _fh:
+                        _fh.write(
+                            "%d %d %s\n"
+                            % (
+                                _C2O_LAYER_SHA_STEP,
+                                layer_idx,
+                                hashlib.sha256(_h0.tobytes()).hexdigest(),
+                            )
+                        )
+                except Exception:
+                    pass
+            if layer_idx == len(self.layers) - 1 and _C2O_LAYER_SHA_ACTIVE:
+                _C2O_LAYER_SHA_STEP += 1
+                _C2O_LAYER_SHA_ACTIVE = False
+
             if deepstack_input_embeds is not None and layer_idx < len(
                 deepstack_input_embeds
             ):
