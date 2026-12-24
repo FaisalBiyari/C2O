@@ -1807,7 +1807,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                             % (
                                 self._c2o_logits_sha_step,
                                 hashlib.sha256(_row0.tobytes()).hexdigest(),
-                                int(torch.argmax(_row0).item()),
+                                int(_row0.argmax()),
                             )
                         )
                     self._c2o_logits_sha_step += 1
