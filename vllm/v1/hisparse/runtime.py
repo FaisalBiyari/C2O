@@ -270,9 +270,10 @@ def allocate_numa_bound_host_pool(size: int, plan_path: str) -> tuple[torch.Tens
         raise
     logger.info(
         "H4 NUMA-bound host pool: rank=%d need=%.4f GiB plan_pool=%.4f GiB "
-        "segments=%d nodes=%s plan_sha256=%s mlock=%s",
+        "segments=%d nodes=%s plan_sha256=%s mlock=%s base=0x%x size=0x%x",
         rank, size / 2**30, pool.size / 2**30, len(segments),
-        sorted(set(segments)), plan_sha, "on" if pool.mlocked else "off")
+        sorted(set(segments)), plan_sha, "on" if pool.mlocked else "off",
+        pool.address, pool.size)
     return tensor[:size], tensor
 
 
