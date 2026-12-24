@@ -1767,6 +1767,48 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             sample_hidden_states = hidden_states[input_batch.logits_indices]
             logits = self.model_state.compute_sample_logits(sample_hidden_states)
 
+        # C2O_LOGITS_SHA=1: per-step row-0 logit fingerprint (path-B
+        # M-invariance probe). Row 0 is the first decode position on
+        # both the spec path (M=K+1) and the plain path (M=1), so the
+        # sequences from an MTP:2 boot and an MTP-off boot are directly
+        # comparable: identical => per-row bit-identity => full
+        # trajectory identity (deterministic state updates). Skip
+        # sentinel (warmup) batches. Off by default; one row-0 D2H copy
+        # per real step when on.
+        _sha_on = getattr(self, "_c2o_logits_sha", None)
+        if _sha_on is None:
+            _sha_on = os.environ.get("C2O_LOGITS_SHA") == "1"
+            self._c2o_logits_sha = _sha_on
+            if _sha_on:
+                self._c2o_logits_sha_path = os.environ.get(
+                    "C2O_LOGITS_SHA_FILE", "./logits-sha.log"
+                )
+                self._c2o_logits_sha_step = 0
+        if _sha_on and logits.shape[0] > 0:
+            _rids = getattr(input_batch, "req_ids", None)
+            if not (
+                _rids
+                and str(_rids[0]).startswith(
+                    ("_dummy_req_", "_warmup_", "_context_warmup_")
+                )
+            ):
+                try:
+                    import hashlib
+
+                    _row0 = logits[0].float().cpu().numpy()
+                    with open(self._c2o_logits_sha_path, "a") as _fh:
+                        _fh.write(
+                            "%d %s %d\n"
+                            % (
+                                self._c2o_logits_sha_step,
+                                hashlib.sha256(_row0.tobytes()).hexdigest(),
+                                int(torch.argmax(_row0).item()),
+                            )
+                        )
+                    self._c2o_logits_sha_step += 1
+                except Exception:
+                    pass
+
         if self.masked_token_ids is not None:
             logits.index_fill_(-1, self.masked_token_ids, float("-inf"))
 
