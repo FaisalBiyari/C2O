@@ -184,8 +184,10 @@ class DriftGuard:
                 mbt = block_tables[gid]  # [M, width]
                 blk = (pos_cpu - 1) // mbs
                 blk = torch.clamp(blk, 0, mbt.shape[1] - 1).to(dev)
-                rows_bt = mbt[ar, blk]
-                mamba_saves.append((gid, state[rows_bt].clone(), rows_bt))
+                rows_bt = mbt[ar, blk].reshape(-1)
+                mamba_saves.append(
+                    (state, state.index_select(0, rows_bt).clone(), rows_bt)
+                )
 
         attn_metadata = r.model_state.prepare_attn(
             shim,
@@ -215,8 +217,8 @@ class DriftGuard:
             logits1 = r.model_state.compute_sample_logits(hidden)
 
         # Restore mamba state windows + num_accepted.
-        for gid, backup, rows_bt in mamba_saves:
-            mambas[gid][1][rows_bt] = backup
+        for state, backup, rows_bt in mamba_saves:
+            state.index_copy_(0, rows_bt, backup)
         ms.num_accepted_tokens_gpu[idx_map] = saved_na
 
         return {
