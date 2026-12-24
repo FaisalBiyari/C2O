@@ -3,6 +3,9 @@
 from collections.abc import Iterable, Iterator
 from typing import Any
 
+import json
+import os
+
 import numpy as np
 import torch
 
@@ -187,6 +190,34 @@ class RejectionSampler:
         elif rejection_sample_method == "fly":
             assert spec_config.fly_window_size is not None
             self.fly_window_size = spec_config.fly_window_size
+
+        # Drift calibration logging (C2O_DRIFT_DEBUG=1): per-position
+        # top-2 gap of the verification logits, to size the near-tie
+        # guard threshold. Off by default; adds one topk + a debug
+        # file write per step when on.
+        self._drift_debug = os.environ.get("C2O_DRIFT_DEBUG") == "1"
+        self._drift_step = 0
+        self._drift_log_path = os.environ.get(
+            "C2O_DRIFT_LOG", "/sync/vllm/c2o-v0.13.1/drift-gaps.log")
+
+    def _drift_log(self, gaps, sampled, num_sampled) -> None:
+        try:
+            flat = num_sampled.reshape(-1)
+            n = int(flat[0].item()) if flat.numel() else 0
+            n = max(0, min(n, sampled.shape[-1]))
+            row = sampled.reshape(-1, sampled.shape[-1])[0, :n]
+            line = {
+                "step": self._drift_step,
+                "nlogits": int(gaps.shape[0]),
+                "gaps": [round(float(g), 5) for g in gaps.tolist()],
+                "num_sampled": n,
+                "emitted": [int(t) for t in row.tolist()],
+            }
+            with open(self._drift_log_path, "a") as fh:
+                fh.write(json.dumps(line) + "\n")
+            self._drift_step += 1
+        except Exception:
+            pass
 
     def _get_logprobs_tensors(
         self,
@@ -439,6 +470,11 @@ class RejectionSampler:
         # that num_nans is computed before applying penalties and temperature.
         num_nans = get_num_nans(logits) if self.sampler.compute_nans else None
 
+        drift_gaps = None
+        if self._drift_debug:
+            _top2 = torch.topk(logits, 2, dim=-1)
+            drift_gaps = _top2.values[:, 0] - _top2.values[:, 1]
+
         draft_sampled, pos = gather_draft_sampled(
             input_batch.input_ids,
             input_batch.positions,
@@ -472,6 +508,9 @@ class RejectionSampler:
             input_batch.idx_mapping,
             self.sampler.req_states.prefill_len.gpu,
         )
+
+        if self._drift_debug and drift_gaps is not None:
+            self._drift_log(drift_gaps, sampled, num_sampled)
 
         return SamplerOutput(
             sampled_token_ids=sampled,
