@@ -59,25 +59,26 @@ class DriftGuard:
     # ------------------------------------------------------------------
     def _mamba_groups(self):
         if self._mamba_cache is None:
-            from vllm.v1.kv_cache_interface import MambaSpec
+            from vllm.v1.worker.mamba_utils import get_mamba_groups
 
             r = self.runner
             out = []
             ctx = r.vllm_config.compilation_config.static_forward_context
-            for gid, group in enumerate(r.kv_cache_config.kv_cache_groups):
-                if not isinstance(group.kv_cache_spec, MambaSpec):
-                    continue
-                state = None
-                for name in group.layer_names:
-                    layer = ctx.get(name)
-                    if layer is not None and getattr(layer, "kv_cache", None):
-                        state = layer.kv_cache[0]
-                        break
-                if state is None:
-                    raise RuntimeError(
-                        f"drift-guard: no mamba state tensor for group {gid}"
-                    )
-                out.append((gid, state, int(group.kv_cache_spec.block_size)))
+            spec_to_gids = get_mamba_groups(r.kv_cache_config)
+            for spec, gids in spec_to_gids.items():
+                for gid in gids:
+                    group = r.kv_cache_config.kv_cache_groups[gid]
+                    state = None
+                    for name in group.layer_names:
+                        layer = ctx.get(name)
+                        if layer is not None and getattr(layer, "kv_cache", None):
+                            state = layer.kv_cache[0]
+                            break
+                    if state is None:
+                        raise RuntimeError(
+                            f"drift-guard: no mamba state tensor for group {gid}"
+                        )
+                    out.append((gid, state, int(spec.block_size)))
             self._mamba_cache = out
             self._log(
                 "mamba groups: %d (blocks=%s, state shape=%s)"
@@ -229,6 +230,11 @@ class DriftGuard:
         K = r.num_speculative_steps
         self._steps += 1
         if K <= 0 or input_batch.num_draft_tokens == 0:
+            return sampler_output
+        # Dummy (warmup/profile) batches carry random logits that produce
+        # ties; never recompute on scratch state.
+        rids = getattr(input_batch, "req_ids", None)
+        if rids is not None and rids and str(rids[0]).startswith("_dummy_req_"):
             return sampler_output
 
         # Fast path: one topk + one any-sync (~20-50 us).
