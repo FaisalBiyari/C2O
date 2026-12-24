@@ -133,6 +133,21 @@ class GDNAttentionBackend(AttentionBackend):
     def get_name() -> str:
         return "GDN_ATTN"
 
+    @classmethod
+    def supports_batch_invariance(cls) -> bool:
+        # C2O (2026-12-24): the GDN decode scan is a per-token
+        # recurrence - each row updates the state from
+        # (state, x, dt, A, B, C) in fixed sequential order with no
+        # batch-size-dependent reduction, mirroring the short_conv
+        # claim for causal_conv1d. The base-class False default
+        # blocked VLLM_BATCH_INVARIANT for every GDN model
+        # (fail-closed at selector.py). Per-row invariance across the
+        # plain (M=1) and spec-decode (M=K+1) metadata paths is
+        # empirically gated by the C2O position-join logit probe
+        # (MTP:2+BI vs MTP-off+BI); a divergence there would surface
+        # at the first affected position.
+        return True
+
     @staticmethod
     def get_builder_cls() -> type["GDNAttentionMetadataBuilder"]:
         return GDNAttentionMetadataBuilder
