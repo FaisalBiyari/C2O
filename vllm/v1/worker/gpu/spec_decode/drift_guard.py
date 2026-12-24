@@ -17,10 +17,12 @@ re-resolve them with a single-row (q=1) re-forward of the target model
 argmax differs. At C1 (no co-batched requests) this makes the MTP:2
 trajectory bit-identical to MTP-off (T-gate 16/16 vs the golden ref).
 Cost: one topk + one any() per step (fast path) + one M=1 model forward
-per affected request (~5% of steps at C1). Prefill is untouched (no
-speculation). At C>1 the guard still fixes the current step's tie rows
-(one forward per affected request, M=1 each) but full MTP-off identity
-is not claimed there (co-batch trajectory dependence).
+on ~5% of C1 steps. Prefill is untouched (no speculation).
+HARD SCOPE: the guard only acts on single-request steps (num_reqs == 1)
+and skips sentinel (warmup/profile) batches. At C>1 it is a no-op
+(status quo; the multi-request recompute shape is unvalidated and full
+MTP-off identity is unachievable there anyway — co-batch trajectory
+dependence); C32 production runs guard-off with the frozen regime ref.
 
 Env:
   C2O_DRIFT_GUARD=1        enable (default off)
@@ -231,10 +233,21 @@ class DriftGuard:
         self._steps += 1
         if K <= 0 or input_batch.num_draft_tokens == 0:
             return sampler_output
-        # Dummy (warmup/profile) batches carry random logits that produce
-        # ties; never recompute on scratch state.
+        # Scope gates (before the topk; zero cost when they fire).
+        # (a) Warmup/profile batches use sentinel request ids
+        # (_dummy_req_*, _warmup_*, _context_warmup_*); their scratch
+        # state and unvalidated multi-request shapes must never hit the
+        # re-forward.
         rids = getattr(input_batch, "req_ids", None)
-        if rids is not None and rids and str(rids[0]).startswith("_dummy_req_"):
+        if rids is not None and rids and str(rids[0]).startswith(
+            ("_dummy_req_", "_warmup_", "_context_warmup_")
+        ):
+            return sampler_output
+        # (b) C1-only: the q=1 re-forward is validated for a single
+        # request (the bit-identity-to-MTP-off property). Multi-request
+        # steps keep the current behavior (no guard) — C32 production
+        # runs guard-off with the frozen regime ref.
+        if input_batch.num_reqs != 1:
             return sampler_output
 
         # Fast path: one topk + one any-sync (~20-50 us).
