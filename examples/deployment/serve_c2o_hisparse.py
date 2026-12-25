@@ -346,7 +346,23 @@ def main() -> None:
                "HISPARSE_SERVE_COMPILE_ARGS",
                "--compilation-config.mode=0 "
                "--compilation-config.cudagraph_mode=FULL_DECODE_ONLY").split()),
-        "--language-model-only",
+        # Vision (C2O_VISION env, default off): off keeps
+        # --language-model-only and the argv is byte-identical to the
+        # text regime. On = full multimodal serve with a bounded worst
+        # case: 4 images + 1 video per prompt; per-image pixel cap
+        # 4,194,304 px = 4,096 tokens (1024 px/token); 4 x 4,096 =
+        # 16,384 mm tokens = exactly one encoder step (compute budget
+        # = max(MBT, max item)); a video is max 12,288 tokens, also
+        # under one step; 8 GiB blake3-keyed processor cache so
+        # repeated images pay the encoder cost once.
+        *([] if os.environ.get("C2O_VISION", "0") == "1"
+           else ["--language-model-only"]),
+        *([
+            "--limit-mm-per-prompt", json.dumps({"image": 4, "video": 1}),
+            "--mm-processor-kwargs", json.dumps(
+                {"size": {"longest_edge": 4194304, "shortest_edge": 65536}}),
+            "--mm-processor-cache-gb", "8",
+        ] if os.environ.get("C2O_VISION", "0") == "1" else []),
         "--no-enable-prefix-caching",
         *([] if os.environ.get("HISPARSE_NUMA_BIND") == "0" else ["--numa-bind"]),
         "--kv-transfer-config", json.dumps(connector),

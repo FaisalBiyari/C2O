@@ -150,6 +150,20 @@ case "$MTP_K" in
         ;; 
 esac
 
+# Vision (C2O_VISION knob, default off = the text regime): on = multimodal
+# serve. The launcher builds the mm argv (--limit-mm-per-prompt image:4 +
+# video:1, 4,096-token/image pixel cap, 8 GiB processor cache) from this
+# env; the wrapper bakes it into the inner-script env (closed set). Off
+# leaves the argv byte-identical to the text line (M0 T-gate proof).
+C2O_VISION=${C2O_VISION:-0}
+case "$C2O_VISION" in
+    0|1) ;;
+    *)
+        echo "FATAL: C2O_VISION=$C2O_VISION unsupported (0 or 1)" >&2
+        exit 1
+        ;;
+esac
+export C2O_VISION
 
 mkdir -p "$PLAN_DIR"
 export C2O_SRC=$TREE C2O_BUILD=$TREE C2O_MODEL C2O_PLAN_DIR=$PLAN_DIR C2O_PORT=$PORT C2O_PIN=$PIN
@@ -164,6 +178,8 @@ echo "  pin     ${PIN:-(none)}"
 MTP_SHOW=$( [ "$MTP_K" -ge 1 ] 2>/dev/null && echo "on, K=$MTP_K" || echo off )
 echo "  graphs  decode request sizes 1..32 (MTP:2 -> tokens 3..96; MTP-off -> tokens 1..32; one graph each)"
 echo "  mtp     $MTP_SHOW (C2O_MTP knob)"
+VISION_SHOW=$( [ "$C2O_VISION" = 1 ] && echo "on (image:4, video:1, 4,096 tok/image cap)" || echo off )
+echo "  vision  $VISION_SHOW (C2O_VISION knob)"
 echo "  log     $TREE/serve-c32.log"
 echo "stop:    PID=\$(ss -H -ltnp \"sport = :$PORT\" | grep -oE \"pid=[0-9]+\" | head -1 | cut -d= -f2); kill -TERM -\$(ps -o pgid= -p \$PID | tr -d \" \")"
 

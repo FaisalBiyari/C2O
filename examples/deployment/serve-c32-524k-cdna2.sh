@@ -18,6 +18,8 @@
 #                     generation time; export them before invoking the launcher)
 #                     must not duplicate base keys (vLLM FlexibleArgumentParser
 #                     rejects duplicates; see serve_c2o_hisparse.py)
+#   C2O_VISION       0 (text regime, default) or 1 (multimodal: 4 images
+#                    + 1 video per prompt, 4,096 tokens/image pixel cap)
 #
 # STOP: PID=$(ss -H -ltnp "sport = :$C2O_PORT" | grep -oE "pid=[0-9]+" | head -1 | cut -d= -f2)
 #       kill -TERM -$(ps -o pgid= -p $PID); verify port free + /dev/kfd holders = 0
@@ -147,6 +149,7 @@ exec sudo -n -u $C2O_USER env \\
   C2O_POOL_NODE_FLOOR_GIB=${C2O_POOL_NODE_FLOOR_GIB:-0} \\
   C2O_POOL_WORKER_FLOOR_GIB=${C2O_POOL_WORKER_FLOOR_GIB:-0} \\
   HISPARSE_POOL_MLOCK=${HISPARSE_POOL_MLOCK:-0} \\
+  C2O_VISION=${C2O_VISION:-0} \\
   C2O_DRIFT_DEBUG=${C2O_DRIFT_DEBUG:-0} \\
   C2O_DRIFT_GUARD=${C2O_DRIFT_GUARD:-0} \\
   C2O_DRIFT_GUARD_EPS=${C2O_DRIFT_GUARD_EPS:-0.05} \\
